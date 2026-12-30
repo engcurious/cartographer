@@ -32,6 +32,7 @@ This project uses agentic coding with Codex in VS Code.
 - Use Payload’s native UI components, layouts, and styles. Do not add third-party design systems, UI frameworks, or stylesheets.
 - Use npm and keep package-lock.json as the project lockfile.
 - When citing documentation, link to official sources.
-- - Use npm for all package installations and project scripts. Do not use pnpm or create a pnpm lockfile.
+- Use npm for all package installations and project scripts. Do not use pnpm or create a pnpm lockfile.
+- During early development, skip migration files for schema changes. If a reset is needed, recreate only the disposable local SQLite database from the current Payload schema.
 
 Payload v4 documentation: https://payloadcms.com/docs/beta
