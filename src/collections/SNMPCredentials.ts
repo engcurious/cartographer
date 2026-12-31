@@ -1,12 +1,15 @@
-import { type CollectionConfig, type Condition, type TextField, ValidationError } from 'payload'
+import { type CollectionConfig, type TextField, ValidationError } from 'payload'
 
 import { isAdminUser } from '../access/isAdminUser'
+import type { SnmpCredential } from '../payload-types'
 
-const community: Condition = ({ version }) => version === 'v1' || version === 'v2c'
-const v3: Condition = ({ version }) => version === 'v3'
-const authentication: Condition = ({ version, securityLevel }) =>
+type Settings = Partial<SnmpCredential>
+
+const community = ({ version }: Settings) => version === 'v1' || version === 'v2c'
+const v3 = ({ version }: Settings) => version === 'v3'
+const authentication = ({ version, securityLevel }: Settings) =>
   version === 'v3' && (securityLevel === 'authNoPriv' || securityLevel === 'authPriv')
-const privacy: Condition = ({ version, securityLevel }) =>
+const privacy = ({ version, securityLevel }: Settings) =>
   version === 'v3' && securityLevel === 'authPriv'
 
 const secretFields = {
@@ -68,10 +71,26 @@ export const SNMPCredentials: CollectionConfig = {
   hooks: {
     beforeChange: [
       ({ data, originalDoc, req }) => {
+        const settings = { ...originalDoc, ...data }
+        if (!v3(settings)) {
+          data.username = null
+          data.securityLevel = null
+          data.contextName = null
+        }
+        if (!authentication(settings)) data.authProtocol = null
+        if (!privacy(settings)) data.privProtocol = null
+
         // Only trust stored values from the original document, never from the request.
         const encrypted = { ...originalDoc?.encryptedSecrets }
         const masks = { ...originalDoc?.secretMasks }
-        for (const name of Object.keys(secretFields)) {
+        for (const [name, active] of Object.entries(secretFields)) {
+          if (!active(settings)) {
+            delete encrypted[name]
+            delete masks[name]
+            data[name] = null
+            continue
+          }
+
           const input = data[name]
           if (input && input !== masks[name]) {
             if (typeof input !== 'string' || !input.trim() || /[•●]{4,}|^\*{4,}/u.test(input)) {
@@ -79,6 +98,11 @@ export const SNMPCredentials: CollectionConfig = {
                 errors: [
                   { path: name, message: 'Enter a new secret or leave the saved value unchanged.' },
                 ],
+              })
+            }
+            if (name !== 'community' && Array.from(input).length < 8) {
+              throw new ValidationError({
+                errors: [{ path: name, message: 'Password must be at least 8 characters long.' }],
               })
             }
             encrypted[name] = req.payload.encrypt(input)
@@ -94,16 +118,25 @@ export const SNMPCredentials: CollectionConfig = {
   },
   fields: [
     { name: 'name', type: 'text', required: true, unique: true },
-    { name: 'version', type: 'select', required: true, options: ['v1', 'v2c', 'v3'] },
+    {
+      name: 'version',
+      type: 'select',
+      required: true,
+      options: ['v1', 'v2c', 'v3'],
+    },
     { name: 'description', type: 'textarea' },
     { name: 'notes', type: 'textarea' },
-    secretField('community', 'Community'),
+    secretField('community', 'Community string'),
     { name: 'username', type: 'text', required: true, admin: { condition: v3 } },
     {
       name: 'securityLevel',
       type: 'select',
       required: true,
-      options: ['noAuthNoPriv', 'authNoPriv', 'authPriv'],
+      options: [
+        { label: 'No authentication or encryption (noAuthNoPriv)', value: 'noAuthNoPriv' },
+        { label: 'Authentication without encryption (authNoPriv)', value: 'authNoPriv' },
+        { label: 'Authentication and encryption (authPriv)', value: 'authPriv' },
+      ],
       admin: { condition: v3 },
     },
     {
