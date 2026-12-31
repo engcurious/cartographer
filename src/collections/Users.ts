@@ -1,6 +1,16 @@
-import type { CollectionConfig } from 'payload'
+import { APIError, type CollectionConfig, type PayloadRequest } from 'payload'
 
 import { isAdminOrSelf, isAdminUser } from '../access/isAdminUser'
+
+async function requireAnotherAdmin(req: PayloadRequest, id: string | number, message: string) {
+  const { totalDocs } = await req.payload.count({
+    collection: 'users',
+    overrideAccess: true,
+    req,
+    where: { role: { equals: 'admin' }, id: { not_equals: id } },
+  })
+  if (totalDocs === 0) throw new APIError(message, 409)
+}
 
 export const Users: CollectionConfig = {
   slug: 'users',
@@ -28,6 +38,20 @@ export const Users: CollectionConfig = {
         if (totalDocs === 0) data.role = 'admin'
         return data
       },
+      async ({ data, operation, originalDoc, req }) => {
+        const demoting = data.role !== undefined && data.role !== 'admin'
+        if (operation === 'update' && originalDoc?.role === 'admin' && demoting) {
+          await requireAnotherAdmin(
+            req,
+            originalDoc.id,
+            'Cannot change the role of the last administrator.',
+          )
+        }
+        return data
+      },
+    ],
+    beforeDelete: [
+      ({ id, req }) => requireAnotherAdmin(req, id, 'Cannot delete the last administrator.'),
     ],
   },
   fields: [
