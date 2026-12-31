@@ -56,6 +56,11 @@ export const Users: CollectionConfig = {
   },
   fields: [
     {
+      name: 'fullName',
+      label: 'Full name',
+      type: 'text',
+    },
+    {
       name: 'role',
       type: 'select',
       required: true,
