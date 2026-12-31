@@ -28,6 +28,7 @@ export default buildConfig({
     outputFile: path.resolve(dirname, 'payload-types.ts'),
   },
   db: sqliteAdapter({
+    idType: 'uuidv7',
     client: {
       url: process.env.DATABASE_URL || '',
     },
