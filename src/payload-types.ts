@@ -161,6 +161,7 @@ export interface Config {
     folders: Folder;
     tags: Tag;
     devices: Device;
+    'snmp-credentials': SnmpCredential;
     'payload-kv': PayloadKv;
     'payload-locked-documents': PayloadLockedDocument;
     'payload-preferences': PayloadPreference;
@@ -181,6 +182,7 @@ export interface Config {
     folders: FoldersSelect<false> | FoldersSelect<true>;
     tags: TagsSelect<false> | TagsSelect<true>;
     devices: DevicesSelect<false> | DevicesSelect<true>;
+    'snmp-credentials': SnmpCredentialsSelect<false> | SnmpCredentialsSelect<true>;
     'payload-kv': PayloadKvSelect<false> | PayloadKvSelect<true>;
     'payload-locked-documents': PayloadLockedDocumentsSelect<false> | PayloadLockedDocumentsSelect<true>;
     'payload-preferences': PayloadPreferencesSelect<false> | PayloadPreferencesSelect<true>;
@@ -410,6 +412,53 @@ export interface Device {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "snmp-credentials".
+ */
+export interface SnmpCredential {
+  id: string;
+  name: string;
+  version: 'v1' | 'v2c' | 'v3';
+  description?: string | null;
+  notes?: string | null;
+  community?: string | null;
+  username?: string | null;
+  securityLevel?: ('noAuthNoPriv' | 'authNoPriv' | 'authPriv') | null;
+  authProtocol?: ('MD5' | 'SHA' | 'SHA224' | 'SHA256' | 'SHA384' | 'SHA512') | null;
+  authPassword?: string | null;
+  privProtocol?: ('DES' | 'AES' | 'AES192' | 'AES256' | 'AES192C' | 'AES256C') | null;
+  privPassword?: string | null;
+  contextName?: string | null;
+  encryptedSecrets?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  secretMasks?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  createdBy?: {
+    relationTo: 'users';
+    value: string | User;
+  } | null;
+  updatedBy?: {
+    relationTo: 'users';
+    value: string | User;
+  } | null;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "payload-kv".
  */
 export interface PayloadKv {
@@ -451,6 +500,10 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'devices';
         value: string | Device;
+      } | null)
+    | ({
+        relationTo: 'snmp-credentials';
+        value: string | SnmpCredential;
       } | null);
   globalSlug?: string | null;
   user: {
@@ -635,6 +688,30 @@ export interface DevicesSelect<T extends boolean = true> {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "snmp-credentials_select".
+ */
+export interface SnmpCredentialsSelect<T extends boolean = true> {
+  name?: T;
+  version?: T;
+  description?: T;
+  notes?: T;
+  community?: T;
+  username?: T;
+  securityLevel?: T;
+  authProtocol?: T;
+  authPassword?: T;
+  privProtocol?: T;
+  privPassword?: T;
+  contextName?: T;
+  encryptedSecrets?: T;
+  secretMasks?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "payload-kv_select".
  */
 export interface PayloadKvSelect<T extends boolean = true> {
@@ -716,7 +793,7 @@ export interface CollectionsWidget {
 export interface CollectionQueryWidget {
   data?: {
     title?: string | null;
-    relatedCollection: 'users' | 'media' | 'folders' | 'tags' | 'devices';
+    relatedCollection: 'users' | 'media' | 'folders' | 'tags' | 'devices' | 'snmp-credentials';
     where?:
       | {
           [k: string]: unknown;
@@ -738,7 +815,7 @@ export interface CollectionQueryWidget {
  */
 export interface ActivityWidget {
   data?: {
-    excludedCollections?: ('users' | 'media' | 'folders' | 'tags' | 'devices')[] | null;
+    excludedCollections?: ('users' | 'media' | 'folders' | 'tags' | 'devices' | 'snmp-credentials')[] | null;
   };
   width: 'small' | 'medium' | 'large' | 'x-large' | 'full';
 }
