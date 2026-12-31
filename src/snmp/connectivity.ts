@@ -1,23 +1,10 @@
-import { BlockList, isIP } from 'node:net'
 import { APIError, type Endpoint, type PayloadRequest } from 'payload'
 
 import { isAdminUser } from '../access/isAdminUser'
 import { snmpGet } from './client'
 import { getDeviceSNMPCredentials } from './credentials'
-
-const sysUpTime = '1.3.6.1.2.1.1.3.0'
-
-// Use separate lists so IPv4-mapped IPv6 addresses cannot match IPv4 subnets.
-const privateIPv4 = new BlockList()
-privateIPv4.addSubnet('10.0.0.0', 8)
-privateIPv4.addSubnet('172.16.0.0', 12)
-privateIPv4.addSubnet('192.168.0.0', 16)
-const privateIPv6 = new BlockList()
-privateIPv6.addSubnet('fc00::', 7, 'ipv6')
-
-function allowAddress(address: string) {
-  return isIP(address) === 6 ? privateIPv6.check(address, 'ipv6') : privateIPv4.check(address)
-}
+import { allowAddress } from './destination'
+import { systemOids } from './oids'
 
 const status = {
   denied: 403,
@@ -71,14 +58,14 @@ export async function testSNMPConnection(req: PayloadRequest, deviceId: string):
     const [reading] = await snmpGet({
       host,
       credentials,
-      oids: [sysUpTime],
+      oids: [systemOids.sysUpTime.oid],
       allowAddress,
     })
     const elapsedMs = Math.round(performance.now() - start)
     if (
-      reading?.oid !== sysUpTime ||
+      reading?.oid !== systemOids.sysUpTime.oid ||
       reading.error ||
-      reading.type !== 'TimeTicks' ||
+      reading.type !== systemOids.sysUpTime.type ||
       typeof reading.value !== 'number' ||
       !Number.isInteger(reading.value) ||
       reading.value < 0 ||

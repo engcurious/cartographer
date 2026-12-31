@@ -148,7 +148,7 @@ function validHost(host: string) {
     .every((part) => label.test(part))
 }
 
-function validOid(oid: string) {
+export function validOid(oid: string) {
   if (typeof oid !== 'string' || oid.length > 1407) return false
   const arcs = oid.split('.')
   // The installed BER codec only round-trips second arcs below 40, even under root 2.
