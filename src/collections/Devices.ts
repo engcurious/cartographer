@@ -1,6 +1,7 @@
 import type { CollectionConfig } from 'payload'
 
 import { isAdminUser } from '../access/isAdminUser'
+import { testSNMPEndpoint } from '../snmp/connectivity'
 
 export const Devices: CollectionConfig = {
   slug: 'devices',
@@ -14,9 +15,13 @@ export const Devices: CollectionConfig = {
     delete: isAdminUser,
   },
   admin: {
+    components: {
+      edit: { beforeDocumentControls: ['/components/TestSNMPButton#TestSNMPButton'] },
+    },
     group: 'Resources',
     useAsTitle: 'name',
   },
+  endpoints: [testSNMPEndpoint],
   fields: [
     {
       name: 'name',

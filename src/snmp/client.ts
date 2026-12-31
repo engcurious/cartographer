@@ -41,6 +41,8 @@ export type SnmpGetOptions = {
   host: string
   credentials: SnmpCredentials
   oids: readonly string[]
+  /** Check the exact resolved IP before opening a session. */
+  allowAddress?: (address: string) => boolean
   port?: number
   timeout?: number
   retries?: number
@@ -231,6 +233,7 @@ export async function snmpGet({
   host,
   credentials,
   oids,
+  allowAddress,
   port = 161,
   timeout = 3000,
   retries = 1,
@@ -261,6 +264,7 @@ export async function snmpGet({
   // Bound DNS and stalled sessions too. v3 can require discovery and clock synchronization.
   const maxWait = timeout * (retries + 1) * (version === 'v3' ? 3 : 1) + 1000
   const timedOut = new Error('SNMP request timed out')
+  const denied = new Error('SNMP destination not allowed')
   let timer: NodeJS.Timeout | undefined
   const deadline = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(timedOut), maxWait)
@@ -269,6 +273,7 @@ export async function snmpGet({
   let bindings: snmp.Varbind[]
   try {
     const address = isIP(host) ? host : (await Promise.race([lookup(host), deadline])).address
+    if (allowAddress && !allowAddress(address)) throw denied
     const options = {
       port,
       timeout,
@@ -293,7 +298,8 @@ export async function snmpGet({
     })
     bindings = await Promise.race([request, deadline])
   } catch (error) {
-    throw error === timedOut ? timedOut : requestError(error)
+    if (error === timedOut || error === denied) throw error
+    throw requestError(error)
   } finally {
     clearTimeout(timer)
     try {

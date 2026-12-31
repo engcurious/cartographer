@@ -32,10 +32,20 @@ function decryptSecret(
 }
 
 /** For server-side SNMP operations only. Never serialize or log the returned credentials. */
+export function getDeviceSNMPCredentials(
+  req: PayloadRequest,
+  deviceId: Device['id'],
+): Promise<SnmpCredentials>
+export function getDeviceSNMPCredentials(
+  req: PayloadRequest,
+  deviceId: Device['id'],
+  options: { includeHost: true },
+): Promise<{ host: string; credentials: SnmpCredentials }>
 export async function getDeviceSNMPCredentials(
   req: PayloadRequest,
   deviceId: Device['id'],
-): Promise<SnmpCredentials> {
+  options?: { includeHost: true },
+) {
   if (typeof window !== 'undefined' || !isAdminUser({ req })) throw new Forbidden()
 
   const device = await req.payload
@@ -46,18 +56,27 @@ export async function getDeviceSNMPCredentials(
       overrideAccess: false,
       depth: 0,
       disableErrors: true,
-      select: { snmpCredential: true },
+      select: { host: true, snmpCredential: true },
     })
     .catch(readFailed)
   if (!device) throw new APIError('Device not found', 404)
   const assigned = device.snmpCredential
   if (!assigned) throw new APIError('No SNMP credentials assigned to this device', 400)
 
+  // Keep the host and profile assignment from the same device revision.
+  const credentials = await readAssignedProfile(
+    req,
+    typeof assigned === 'string' ? assigned : assigned.id,
+  )
+  return options?.includeHost ? { host: device.host, credentials } : credentials
+}
+
+async function readAssignedProfile(req: PayloadRequest, id: string): Promise<SnmpCredentials> {
   // Only this read needs access to the hidden, field-protected ciphertext.
   const profile = await req.payload
     .findByID({
       collection: 'snmp-credentials',
-      id: typeof assigned === 'string' ? assigned : assigned.id,
+      id,
       req,
       overrideAccess: true,
       showHiddenFields: true,
