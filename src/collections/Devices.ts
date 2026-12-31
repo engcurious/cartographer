@@ -1,7 +1,9 @@
 import type { CollectionConfig } from 'payload'
+import { extractID } from 'payload/shared'
 
 import { isAdminUser } from '../access/isAdminUser'
 import { testSNMPEndpoint } from '../snmp/connectivity'
+import { isSystemInfoSave, saveDeviceSystemInfo } from '../snmp/saveSystemInfo'
 
 export const Devices: CollectionConfig = {
   slug: 'devices',
@@ -22,6 +24,52 @@ export const Devices: CollectionConfig = {
     useAsTitle: 'name',
   },
   endpoints: [testSNMPEndpoint],
+  hooks: {
+    beforeChange: [
+      ({ data, operation, originalDoc }) => {
+        if (operation === 'update' && data.host !== undefined && data.host !== originalDoc.host) {
+          data.systemInfo = {
+            sysName: null,
+            sysDescr: null,
+            sysObjectID: null,
+            sysUpTime: null,
+            sysContact: null,
+            sysLocation: null,
+            retrievedAt: null,
+          }
+        }
+        return data
+      },
+    ],
+    afterChange: [
+      async ({ data, doc, operation, previousDoc, req }) => {
+        if (isSystemInfoSave(req) || !isAdminUser({ req })) return doc
+
+        // The response document can omit the relationship (GraphQL or a field selection).
+        if (!data.snmpCredential) return doc
+        if (
+          operation === 'update' &&
+          data.host === previousDoc.host &&
+          previousDoc.snmpCredential &&
+          extractID(data.snmpCredential) === extractID(previousDoc.snmpCredential)
+        ) {
+          return doc
+        }
+
+        const result = await saveDeviceSystemInfo(req, doc.id)
+        if (result.success) {
+          // Refresh the save response without expanding the caller's field selection.
+          if (doc.systemInfo) {
+            for (const [key, value] of Object.entries(result.systemInfo)) {
+              if (key in doc.systemInfo) doc.systemInfo[key] = value
+            }
+          }
+          if ('updatedAt' in doc) doc.updatedAt = result.updatedAt
+        }
+        return doc
+      },
+    ],
+  },
   fields: [
     {
       name: 'name',
@@ -83,6 +131,35 @@ export const Devices: CollectionConfig = {
       label: 'Monitoring enabled',
       type: 'checkbox',
       defaultValue: false,
+    },
+    {
+      name: 'systemInfo',
+      label: 'SNMP System Information',
+      type: 'group',
+      admin: { readOnly: true },
+      access: {
+        create: () => false,
+        update: ({ req }) => isSystemInfoSave(req),
+      },
+      fields: [
+        { name: 'sysName', label: 'System name', type: 'text', admin: { readOnly: true } },
+        {
+          name: 'sysDescr',
+          label: 'System description',
+          type: 'textarea',
+          admin: { readOnly: true },
+        },
+        { name: 'sysObjectID', label: 'System object ID', type: 'text', admin: { readOnly: true } },
+        { name: 'sysUpTime', label: 'System uptime', type: 'number', admin: { readOnly: true } },
+        { name: 'sysContact', label: 'System contact', type: 'text', admin: { readOnly: true } },
+        { name: 'sysLocation', label: 'System location', type: 'text', admin: { readOnly: true } },
+        {
+          name: 'retrievedAt',
+          label: 'Last retrieved',
+          type: 'date',
+          admin: { readOnly: true, date: { pickerAppearance: 'dayAndTime' } },
+        },
+      ],
     },
   ],
   versions: true,

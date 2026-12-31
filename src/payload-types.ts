@@ -400,6 +400,15 @@ export interface Device {
   notes?: string | null;
   snmpCredential?: (string | null) | SnmpCredential;
   monitoringEnabled?: boolean | null;
+  systemInfo?: {
+    sysName?: string | null;
+    sysDescr?: string | null;
+    sysObjectID?: string | null;
+    sysUpTime?: number | null;
+    sysContact?: string | null;
+    sysLocation?: string | null;
+    retrievedAt?: string | null;
+  };
   createdBy?: {
     relationTo: 'users';
     value: string | User;
@@ -683,6 +692,17 @@ export interface DevicesSelect<T extends boolean = true> {
   notes?: T;
   snmpCredential?: T;
   monitoringEnabled?: T;
+  systemInfo?:
+    | T
+    | {
+        sysName?: T;
+        sysDescr?: T;
+        sysObjectID?: T;
+        sysUpTime?: T;
+        sysContact?: T;
+        sysLocation?: T;
+        retrievedAt?: T;
+      };
   createdBy?: T;
   updatedBy?: T;
   updatedAt?: T;

@@ -32,8 +32,8 @@ let deviceId: string
 async function createDevice(host: string, snmpCredential: string | null = profileId) {
   const device = await payload.create({
     collection: 'devices',
-    req: admin,
-    overrideAccess: false,
+    // Seed without an acting admin so only the explicit retrieval under test runs.
+    overrideAccess: true,
     data: { name: randomUUID(), host, snmpCredential },
   })
   return device.id
