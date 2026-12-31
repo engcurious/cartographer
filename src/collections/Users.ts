@@ -11,6 +11,7 @@ export const Users: CollectionConfig = {
     delete: isAdminUser,
   },
   admin: {
+    hidden: ({ user }) => user?.role !== 'admin',
     useAsTitle: 'email',
   },
   auth: true,
