@@ -59,6 +59,7 @@ export const Users: CollectionConfig = {
       name: 'fullName',
       label: 'Full name',
       type: 'text',
+      required: true,
     },
     {
       name: 'role',

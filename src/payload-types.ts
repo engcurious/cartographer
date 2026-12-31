@@ -229,7 +229,7 @@ export interface UserAuthOperations {
  */
 export interface User {
   id: string;
-  fullName?: string | null;
+  fullName: string;
   role?: ('admin' | 'user') | null;
   createdBy?: {
     relationTo: 'users';

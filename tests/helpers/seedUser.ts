@@ -3,6 +3,7 @@ import config from '../../src/payload.config.js'
 
 export const testUser = {
   email: 'dev@payloadcms.com',
+  fullName: 'Test User',
   password: 'test',
   role: 'user' as const,
 }
