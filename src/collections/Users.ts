@@ -22,7 +22,7 @@ export const Users: CollectionConfig = {
   },
   admin: {
     hidden: ({ user }) => user?.role !== 'admin',
-    useAsTitle: 'email',
+    useAsTitle: 'fullName',
   },
   auth: true,
   hooks: {
