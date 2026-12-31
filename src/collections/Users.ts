@@ -1,13 +1,13 @@
 import type { CollectionConfig } from 'payload'
 
-import { isAdminUser } from '../access/isAdminUser'
+import { isAdminOrSelf, isAdminUser } from '../access/isAdminUser'
 
 export const Users: CollectionConfig = {
   slug: 'users',
   access: {
     create: isAdminUser,
-    read: isAdminUser,
-    update: isAdminUser,
+    read: isAdminOrSelf,
+    update: isAdminOrSelf,
     delete: isAdminUser,
   },
   admin: {
@@ -35,6 +35,9 @@ export const Users: CollectionConfig = {
       type: 'select',
       required: true,
       defaultValue: 'user',
+      access: {
+        update: isAdminUser,
+      },
       admin: {
         condition: (_data, _siblingData, { user }) => Boolean(user),
       },
