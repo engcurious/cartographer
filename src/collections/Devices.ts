@@ -59,6 +59,21 @@ export const Devices: CollectionConfig = {
       type: 'textarea',
     },
     {
+      name: 'snmpCredential',
+      label: 'SNMP Credentials',
+      type: 'relationship',
+      relationTo: 'snmp-credentials',
+      hasMany: false,
+      required: false,
+      maxDepth: 0,
+      access: {
+        create: isAdminUser,
+        // GraphQL resolves relationships independently of maxDepth.
+        read: (args) => isAdminUser(args) && args.req.payloadAPI !== 'GraphQL',
+        update: isAdminUser,
+      },
+    },
+    {
       name: 'monitoringEnabled',
       label: 'Monitoring enabled',
       type: 'checkbox',

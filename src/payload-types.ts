@@ -398,6 +398,7 @@ export interface Device {
   model?: string | null;
   description?: string | null;
   notes?: string | null;
+  snmpCredential?: (string | null) | SnmpCredential;
   monitoringEnabled?: boolean | null;
   createdBy?: {
     relationTo: 'users';
@@ -680,6 +681,7 @@ export interface DevicesSelect<T extends boolean = true> {
   model?: T;
   description?: T;
   notes?: T;
+  snmpCredential?: T;
   monitoringEnabled?: T;
   createdBy?: T;
   updatedBy?: T;
