@@ -53,6 +53,7 @@ let payload: Payload
 let admin: PayloadRequest
 let regular: PayloadRequest
 let token: string
+let regularToken: string
 let first: string
 let second: string
 
@@ -76,6 +77,11 @@ beforeAll(async () => {
     data: { email: 'admin@example.test', password },
   })
   token = login.token!
+  const userLogin = await payload.login({
+    collection: 'users',
+    data: { email: 'user@example.test', password },
+  })
+  regularToken = userLogin.token!
   async function profile() {
     const doc = await payload.create({
       collection: 'snmp-credentials',
@@ -401,5 +407,112 @@ describe('system information API protection', () => {
     expect(edited).toEqual({ notes: 'allowed', systemInfo: { sysName: readings.sysName } })
     expect((await read(doc.id)).systemInfo).toMatchObject(readings)
     expect(get).toHaveBeenCalledOnce()
+  })
+})
+
+describe('POST /api/devices/:id/refresh-system-info', () => {
+  function refresh(id: string, auth = token, init: RequestInit = {}, query = '') {
+    const headers = new Headers(init.headers)
+    if (auth) headers.set('Cookie', `${payload.config.cookiePrefix}-token=${auth}`)
+    return handleEndpoints({
+      config: payload.config,
+      request: new Request(`http://localhost/api/devices/${id}/refresh-system-info${query}`, {
+        method: 'POST',
+        ...init,
+        headers,
+      }),
+    })
+  }
+
+  it('rejects anonymous, regular and cross-site requests and device overrides', async () => {
+    const { id } = await create()
+    get.mockClear()
+    for (const response of [
+      await refresh(id, ''),
+      await refresh(id, regularToken),
+      await refresh(id, token, { headers: { 'Sec-Fetch-Site': 'cross-site' } }),
+    ]) {
+      expect(response.status).toBe(403)
+      expect(await response.json()).toEqual({ success: false, error: 'denied' })
+    }
+    const body = JSON.stringify({
+      host: '10.0.0.1',
+      credentials: community,
+      oids: [],
+      systemInfo: readings,
+    })
+    expect((await refresh(id, token, { body })).status).toBe(400)
+    expect((await refresh(id, token, {}, '?host=10.0.0.1')).status).toBe(400)
+    expect((await refresh(id, token, { method: 'GET' })).ok).toBe(false)
+    expect(get).not.toHaveBeenCalled()
+  })
+
+  it('refreshes a saved device once with monitoring off and returns only the snapshot and revision', async () => {
+    const doc = await create()
+    const before = await versions(doc.id)
+    get.mockClear().mockResolvedValueOnce([
+      { ...bindings[2], value: 0 },
+      { ...bindings[4], value: 'refreshed' },
+    ])
+    const response = await refresh(doc.id)
+    expect(response.status).toBe(200)
+    const stored = await read(doc.id)
+    expect(stored).toMatchObject({ ...manual, monitoringEnabled: false, snmpCredential: first })
+    expect(stored.systemInfo).toEqual({
+      ...empty,
+      sysUpTime: 0,
+      sysName: 'refreshed',
+      retrievedAt: expect.any(String),
+    })
+    expect(Date.parse(stored.systemInfo!.retrievedAt!)).toBeGreaterThan(
+      Date.parse(doc.systemInfo!.retrievedAt!),
+    )
+    expect(await response.json()).toEqual({
+      success: true,
+      systemInfo: stored.systemInfo,
+      updatedAt: stored.updatedAt,
+    })
+    expect(get).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ host: manual.host }))
+    expect((await versions(doc.id)).totalDocs).toBe(before.totalDocs + 1)
+  })
+
+  it('requires saved credentials and preserves data and versions on retrieval failure', async () => {
+    const unassigned = await create(null)
+    const missing = await refresh(unassigned.id)
+    expect(missing.status).toBe(400)
+    expect(await missing.json()).toEqual({ success: false, error: 'missing-credentials' })
+    expect(get).not.toHaveBeenCalled()
+    const { id } = await create()
+    const before = await read(id)
+    const history = await versions(id)
+    get.mockClear().mockRejectedValueOnce(new Error('SNMP request timed out'))
+    const timeout = await refresh(id)
+    expect(timeout.status).toBe(504)
+    expect(await timeout.json()).toEqual({ success: false, error: 'timeout' })
+    get.mockRejectedValueOnce(new Error('network failure ' + community))
+    const failed = await refresh(id)
+    expect(await failed.json()).toEqual({ success: false, error: 'retrieval' })
+    expect(get).toHaveBeenCalledTimes(2)
+    expect(await read(id)).toEqual(before)
+    expect(await versions(id)).toEqual(history)
+  })
+
+  it('keeps the previous revision and hides internal details if persistence fails', async () => {
+    const { id } = await create()
+    const before = await read(id)
+    const history = await versions(id)
+    get.mockClear()
+    const write = vi.spyOn(payload, 'update').mockRejectedValueOnce(new Error(community))
+    try {
+      const response = await refresh(id)
+      expect(response.status).toBe(500)
+      expect(await response.json()).toEqual({ success: false, error: 'persistence' })
+      expect(get).toHaveBeenCalledOnce()
+      expect(write).toHaveBeenCalledOnce()
+      expect(await read(id)).toEqual(before)
+      expect(await versions(id)).toEqual(history)
+    } finally {
+      write.mockRestore()
+    }
   })
 })

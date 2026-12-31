@@ -1,8 +1,9 @@
-import { createPayloadRequest, type PayloadRequest } from 'payload'
+import { createPayloadRequest, type Endpoint, type PayloadRequest } from 'payload'
 import { extractID } from 'payload/shared'
 
 import { isAdminUser } from '../access/isAdminUser'
 import type { Device } from '../payload-types'
+import { savedDeviceID, snmpFailure, snmpStatus } from './connectivity'
 import { getDeviceSystemInfo, type DeviceSystemInfo } from './systemInfo'
 
 const saveToken = Symbol('systemInfoSave')
@@ -11,9 +12,11 @@ export function isSystemInfoSave(req: PayloadRequest) {
   return req.context.systemInfoSave === saveToken
 }
 
+const status = { ...snmpStatus, unavailable: 409, retrieval: 502, persistence: 500 }
+
 type Result =
   | { success: true; systemInfo: DeviceSystemInfo & { retrievedAt: string }; updatedAt: string }
-  | { success: false; error: 'denied' | 'unavailable' | 'retrieval' | 'persistence' }
+  | { success: false; error: keyof typeof status }
 
 export async function saveDeviceSystemInfo(
   req: PayloadRequest,
@@ -37,10 +40,16 @@ export async function saveDeviceSystemInfo(
       select: { host: true, snmpCredential: true, updatedAt: true },
     })
     const assigned = device?.snmpCredential
-    if (!device || !assigned) return { success: false, error: 'unavailable' }
+    if (!device) return { success: false, error: 'unavailable' }
+    if (!assigned) return { success: false, error: 'missing-credentials' }
 
-    const info = await getDeviceSystemInfo(local, deviceId).catch(() => null)
-    if (!info) return { success: false, error: 'retrieval' }
+    let info: DeviceSystemInfo
+    try {
+      info = await getDeviceSystemInfo(local, deviceId)
+    } catch (error) {
+      const reason = snmpFailure(error)
+      return { success: false, error: reason === 'network' ? 'retrieval' : reason }
+    }
     const systemInfo = { ...info, retrievedAt: new Date().toISOString() }
 
     // Only update the device revision that was current before the network request.
@@ -65,4 +74,15 @@ export async function saveDeviceSystemInfo(
   } catch {
     return { success: false, error: 'persistence' }
   }
+}
+
+export const refreshSystemInfoEndpoint: Endpoint = {
+  method: 'post',
+  path: '/:id/refresh-system-info',
+  handler: async (req) => {
+    const id = savedDeviceID(req)
+    if (typeof id !== 'string') return id
+    const result = await saveDeviceSystemInfo(req, id)
+    return Response.json(result, { status: result.success ? 200 : status[result.error] })
+  },
 }

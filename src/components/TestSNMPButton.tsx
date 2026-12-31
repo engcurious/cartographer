@@ -12,6 +12,8 @@ import {
 } from '@payloadcms/ui'
 import { useRef, useState } from 'react'
 
+import type { Device } from '../payload-types'
+
 const messages = new Map([
   ['denied', 'Access denied.'],
   ['missing-device', 'Device not found.'],
@@ -23,9 +25,20 @@ const messages = new Map([
   ['authentication', 'SNMP authentication or privacy check failed.'],
   ['oid', 'The device responded, but sysUpTime is unsupported or inaccessible.'],
   ['network', 'SNMP network or session failure.'],
+  ['unavailable', 'The device changed or is unavailable. Reopen it and try again.'],
+  ['retrieval', 'Could not retrieve SNMP system information.'],
+  ['persistence', 'Could not save SNMP system information.'],
 ])
 
 export function TestSNMPButton() {
+  return <SNMPButton />
+}
+
+type Props = {
+  onRefresh?: (info: NonNullable<Device['systemInfo']>, updatedAt: string) => void
+}
+
+export function SNMPButton({ onRefresh }: Props) {
   const { user } = useAuth()
   const { id } = useDocumentInfo()
   const operation = useOperation()
@@ -40,28 +53,39 @@ export function TestSNMPButton() {
   }
 
   const disabled = !assigned || modified || processing || loading
-  const test = async () => {
+  const run = async () => {
     if (disabled || pending.current) return
     pending.current = true
     setLoading(true)
     try {
-      const response = await fetch(`/api/devices/${encodeURIComponent(id)}/test-snmp`, {
+      const action = onRefresh ? 'refresh-system-info' : 'test-snmp'
+      const response = await fetch(`/api/devices/${encodeURIComponent(id)}/${action}`, {
         method: 'POST',
         credentials: 'same-origin',
       })
       const result = await response.json()
-      if (
-        response.ok &&
-        result.success &&
-        Number.isSafeInteger(result.elapsedMs) &&
-        result.elapsedMs >= 0
-      ) {
+      if (!response.ok || result.success !== true) {
+        toast.error(
+          messages.get(result.error) ?? (onRefresh ? 'SNMP refresh failed.' : 'SNMP test failed.'),
+        )
+      } else if (onRefresh) {
+        if (!result.systemInfo?.retrievedAt || !Number.isFinite(Date.parse(result.updatedAt))) {
+          toast.error('SNMP refresh failed.')
+          return
+        }
+        onRefresh(result.systemInfo, result.updatedAt)
+        toast.success('SNMP system information refreshed successfully.')
+      } else if (Number.isSafeInteger(result.elapsedMs) && result.elapsedMs >= 0) {
         toast.success(`SNMP connection successful (${result.elapsedMs} ms).`)
       } else {
         toast.error(messages.get(result.error) ?? 'SNMP test failed.')
       }
     } catch {
-      toast.error('Could not reach the server to test SNMP.')
+      toast.error(
+        onRefresh
+          ? 'Could not reach the server to refresh SNMP system information.'
+          : 'Could not reach the server to test SNMP.',
+      )
     } finally {
       pending.current = false
       setLoading(false)
@@ -76,9 +100,9 @@ export function TestSNMPButton() {
       margin={false}
       disabled={disabled}
       loading={loading}
-      onClick={test}
+      onClick={run}
     >
-      Test SNMP
+      {onRefresh ? 'Refresh' : 'Test SNMP'}
     </Button>
   )
 }

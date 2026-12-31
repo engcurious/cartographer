@@ -6,7 +6,7 @@ import { getDeviceSNMPCredentials } from './credentials'
 import { allowAddress } from './destination'
 import { systemOids } from './oids'
 
-const status = {
+export const snmpStatus = {
   denied: 403,
   'missing-device': 404,
   'missing-credentials': 400,
@@ -19,9 +19,11 @@ const status = {
   network: 502,
 }
 
-type Result = { success: true; elapsedMs: number } | { success: false; error: keyof typeof status }
+type Result =
+  | { success: true; elapsedMs: number }
+  | { success: false; error: keyof typeof snmpStatus }
 
-function failure(error: unknown): keyof typeof status {
+export function snmpFailure(error: unknown): keyof typeof snmpStatus {
   if (error instanceof APIError) {
     if (error.status === 403) return 'denied'
     if (error.status === 404 && error.message === 'Device not found') return 'missing-device'
@@ -75,29 +77,35 @@ export async function testSNMPConnection(req: PayloadRequest, deviceId: string):
     }
     return { success: true, elapsedMs }
   } catch (error) {
-    return { success: false, error: failure(error) }
+    return { success: false, error: snmpFailure(error) }
   }
+}
+
+export function savedDeviceID(req: PayloadRequest): string | Response {
+  if (!isAdminUser({ req }) || req.headers.get('sec-fetch-site') === 'cross-site') {
+    return Response.json({ success: false, error: 'denied' }, { status: 403 })
+  }
+  const id = req.routeParams?.id
+  if (
+    typeof id !== 'string' ||
+    !id ||
+    req.searchParams.size ||
+    req.headers.has('content-type') ||
+    Number(req.headers.get('content-length')) > 0 ||
+    req.headers.has('transfer-encoding')
+  ) {
+    return Response.json({ success: false, error: 'invalid-request' }, { status: 400 })
+  }
+  return id
 }
 
 export const testSNMPEndpoint: Endpoint = {
   method: 'post',
   path: '/:id/test-snmp',
   handler: async (req) => {
-    if (!isAdminUser({ req }) || req.headers.get('sec-fetch-site') === 'cross-site') {
-      return Response.json({ success: false, error: 'denied' }, { status: 403 })
-    }
-    const id = req.routeParams?.id
-    if (
-      typeof id !== 'string' ||
-      !id ||
-      req.searchParams.size ||
-      req.headers.has('content-type') ||
-      Number(req.headers.get('content-length')) > 0 ||
-      req.headers.has('transfer-encoding')
-    ) {
-      return Response.json({ success: false, error: 'invalid-request' }, { status: 400 })
-    }
+    const id = savedDeviceID(req)
+    if (typeof id !== 'string') return id
     const result = await testSNMPConnection(req, id)
-    return Response.json(result, { status: result.success ? 200 : status[result.error] })
+    return Response.json(result, { status: result.success ? 200 : snmpStatus[result.error] })
   },
 }

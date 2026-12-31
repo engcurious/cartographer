@@ -3,7 +3,11 @@ import { extractID } from 'payload/shared'
 
 import { isAdminUser } from '../access/isAdminUser'
 import { testSNMPEndpoint } from '../snmp/connectivity'
-import { isSystemInfoSave, saveDeviceSystemInfo } from '../snmp/saveSystemInfo'
+import {
+  isSystemInfoSave,
+  refreshSystemInfoEndpoint,
+  saveDeviceSystemInfo,
+} from '../snmp/saveSystemInfo'
 
 export const Devices: CollectionConfig = {
   slug: 'devices',
@@ -23,7 +27,7 @@ export const Devices: CollectionConfig = {
     group: 'Resources',
     useAsTitle: 'name',
   },
-  endpoints: [testSNMPEndpoint],
+  endpoints: [testSNMPEndpoint, refreshSystemInfoEndpoint],
   hooks: {
     beforeChange: [
       ({ data, operation, originalDoc }) => {
@@ -136,7 +140,10 @@ export const Devices: CollectionConfig = {
       name: 'systemInfo',
       label: 'SNMP System Information',
       type: 'group',
-      admin: { readOnly: true },
+      admin: {
+        readOnly: true,
+        components: { Label: '/components/SystemInfoLabel#SystemInfoLabel' },
+      },
       access: {
         create: () => false,
         update: ({ req }) => isSystemInfoSave(req),
