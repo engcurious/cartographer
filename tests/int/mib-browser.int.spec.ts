@@ -30,9 +30,9 @@ it('loads only the open browser and discards closed or superseded requests', asy
       name: 'FIRST-MIB',
       definitions: [
         { name: 'root', oid: '1.3' },
-        { name: 'left', oid: '1.3.1' },
+        { name: 'left', oid: '1.3.1', kind: 'branch' },
         { name: 'right', oid: '1.3.2' },
-        { name: 'leftLeaf', oid: '1.3.1.1' },
+        { name: 'leftLeaf', oid: '1.3.1.1', kind: 'scalar', description: 'A leaf object' },
         { name: 'rightLeaf', oid: '1.3.2.1' },
         { name: 'typeOnly' },
       ],
@@ -49,6 +49,9 @@ it('loads only the open browser and discards closed or superseded requests', asy
   const cell = (id: string) =>
     createElement(MIBBrowserCell, { rowData: { id, filename: id + '.my' } })
   const dialog = () => container.querySelector('dialog')
+  const treePanel = () => dialog()!.querySelector('[aria-label="OID tree"]')!
+  const details = () => dialog()!.querySelector('[aria-label="Object details"]')!.textContent
+  const prompt = 'Select an object to view its details.'
   const close = () => act(async () => dialog()!.querySelector('button')!.click())
   try {
     await act(async () =>
@@ -96,22 +99,39 @@ it('loads only the open browser and discards closed or superseded requests', asy
     await act(async () => first.click())
     expect(dialog()?.textContent).toContain('6 definitions')
     expect(dialog()?.textContent).not.toContain('typeOnly')
-    expect(dialog()?.querySelectorAll('code')).toHaveLength(3)
+    expect(treePanel().querySelectorAll('code')).toHaveLength(3)
+    expect(details()).toBe(prompt)
     const [left, right] = dialog()!.querySelectorAll<HTMLButtonElement>(
       'button[aria-expanded=false]',
     )
+    const selectObject = (name: string) => {
+      const buttons = treePanel().querySelectorAll<HTMLButtonElement>('button[aria-pressed]')
+      const button = Array.from(buttons).find((item) => item.textContent === name)!
+      act(() => button.click())
+      expect(button.getAttribute('aria-pressed')).toBe('true')
+    }
+    selectObject('left')
+    expect(details()).toContain('Branch')
+    expect(left.getAttribute('aria-expanded')).toBe('false')
     act(() => left.click())
+    expect(details()).toContain('Branch')
+    selectObject('leftLeaf')
+    expect(details()).toContain('A leaf object')
+    expect(left.getAttribute('aria-expanded')).toBe('true')
+    expect(treePanel().querySelectorAll('button[aria-pressed=true]')).toHaveLength(1)
     expect(dialog()?.textContent).toContain('leftLeaf')
     expect(dialog()?.textContent).not.toContain('rightLeaf')
     act(() => right.click())
     act(() => left.click())
-    expect(dialog()?.textContent).not.toContain('leftLeaf')
+    expect(treePanel().textContent).not.toContain('leftLeaf')
+    expect(details()).toContain('A leaf object')
     expect(dialog()?.textContent).toContain('rightLeaf')
     expect(request).toHaveBeenCalledTimes(3)
     await close()
 
     await act(async () => first.click())
-    expect(dialog()?.querySelectorAll('code')).toHaveLength(3)
+    expect(treePanel().querySelectorAll('code')).toHaveLength(3)
+    expect(details()).toBe(prompt)
     await close()
 
     await act(async () => second.click())

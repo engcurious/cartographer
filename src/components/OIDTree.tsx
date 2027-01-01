@@ -1,6 +1,6 @@
 'use client'
 
-import { Banner, ChevronIcon } from '@payloadcms/ui'
+import { Banner, Button, ChevronIcon } from '@payloadcms/ui'
 import { useMemo, useState } from 'react'
 
 import type { MIBDefinition } from '../mib/types'
@@ -40,7 +40,13 @@ function buildTree(definitions: readonly MIBDefinition[]) {
   return roots
 }
 
-export function OIDTree({ definitions }: { definitions: readonly MIBDefinition[] }) {
+type Props = {
+  definitions: readonly MIBDefinition[]
+  selected?: MIBDefinition
+  onSelect: (definition: MIBDefinition) => void
+}
+
+export function OIDTree({ definitions, selected, onSelect }: Props) {
   const roots = useMemo(() => buildTree(definitions), [definitions])
   const [expanded, setExpanded] = useState(() => new Set(roots.map((node) => node.oid)))
 
@@ -56,39 +62,64 @@ export function OIDTree({ definitions }: { definitions: readonly MIBDefinition[]
       <ul style={{ padding: 0 }}>
         {nodes.map(({ oid, definitions, children }) => {
           const open = expanded.has(oid)
-          const label = (
-            <span
-              style={{
-                display: 'flex',
-                flexWrap: 'wrap',
-                flex: 1,
-                justifyContent: 'space-between',
-                columnGap: 'var(--spacer-2)',
-                paddingBlock: 'var(--spacer-1)',
-                paddingInlineStart: children.length ? 0 : 'var(--spacer-4)',
-              }}
-            >
-              <span>{definitions.map((def) => def.name).join(', ')}</span>
-              <code style={{ color: 'var(--color-text-secondary)' }}>{oid}</code>
-            </span>
-          )
           return (
             <li key={oid}>
-              <div style={{ paddingInlineStart: `min(${depth * 1.25}rem, ${depth * 3}%, 35%)` }}>
-                {children.length ? (
-                  <button
-                    type="button"
-                    className="btn btn--style-ghost"
-                    style={{ width: '100%', textAlign: 'start', cursor: 'pointer' }}
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'var(--spacer-4) 1fr',
+                  paddingInlineStart: `min(${depth * 1.25}rem, ${depth * 3}%, 35%)`,
+                  overflowWrap: 'anywhere',
+                }}
+              >
+                {children.length > 0 && (
+                  <Button
+                    aria-label={`${open ? 'Collapse' : 'Expand'} ${definitions[0].name}`}
                     aria-expanded={open}
+                    buttonStyle="ghost"
+                    icon={<ChevronIcon direction={open ? 'down' : 'right'} />}
+                    margin={false}
+                    round
                     onClick={() => toggle(oid)}
-                  >
-                    <ChevronIcon direction={open ? 'down' : 'right'} />
-                    {label}
-                  </button>
-                ) : (
-                  label
+                  />
                 )}
+                <div
+                  style={{
+                    gridColumn: 2,
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                  }}
+                >
+                  {definitions.map((definition) => (
+                    <Button
+                      key={definition.name}
+                      aria-pressed={definition === selected}
+                      selected={definition === selected}
+                      buttonStyle="ghost"
+                      margin={false}
+                      extraButtonProps={{
+                        style: {
+                          height: 'auto',
+                          minHeight: 'var(--button-height)',
+                          textAlign: 'start',
+                        },
+                      }}
+                      onClick={() => onSelect(definition)}
+                    >
+                      <span style={{ whiteSpace: 'normal' }}>{definition.name}</span>
+                    </Button>
+                  ))}
+                  <code
+                    style={{
+                      color: 'var(--color-text-secondary)',
+                      paddingInline: 'var(--spacer-2)',
+                    }}
+                  >
+                    {oid}
+                  </code>
+                </div>
               </div>
               {open && children.length > 0 && renderNodes(children, depth + 1)}
             </li>
@@ -98,16 +129,9 @@ export function OIDTree({ definitions }: { definitions: readonly MIBDefinition[]
     )
   }
 
-  return (
-    <div
-      style={{
-        marginTop: 'var(--spacer-2)',
-        borderTop: '1px solid var(--color-border)',
-        paddingTop: 'var(--spacer-1)',
-        overflowWrap: 'anywhere',
-      }}
-    >
-      {roots.length ? renderNodes(roots) : <Banner>This module contains no browsable OIDs.</Banner>}
-    </div>
+  return roots.length ? (
+    renderNodes(roots)
+  ) : (
+    <Banner>This module contains no browsable OIDs.</Banner>
   )
 }

@@ -12,8 +12,9 @@ import {
 } from '@payloadcms/ui'
 import { useEffect, useState } from 'react'
 
-import type { MIBModule } from '../mib/types'
+import type { MIBDefinition, MIBModule } from '../mib/types'
 import type { Mib } from '../payload-types'
+import { OIDDetails } from './OIDDetails'
 import { OIDTree } from './OIDTree'
 
 type FileInfo = Pick<Mib, 'id' | 'filename'>
@@ -45,8 +46,16 @@ export function MIBBrowserCell({ rowData }: { rowData: FileInfo }) {
 
 type Result = { filename: string; module: MIBModule } | { error: string }
 
+const panelStyle = {
+  overflow: 'auto',
+  padding: 'var(--spacer-2)',
+  border: '1px solid var(--color-border)',
+  borderRadius: 'var(--radius-medium)',
+}
+
 export function MIBBrowser({ id, filename, slug }: FileInfo & { slug: string }) {
   const [result, setResult] = useState<Result>()
+  const [selected, setSelected] = useState<MIBDefinition>()
 
   useEffect(() => {
     const controller = new AbortController()
@@ -88,7 +97,34 @@ export function MIBBrowser({ id, filename, slug }: FileInfo & { slug: string }) 
           {!result && <Spinner loadingText="Loading MIB…" />}
           {result && 'error' in result && <Banner type="danger">{result.error}</Banner>}
         </div>
-        {loaded && <OIDTree definitions={loaded.module.definitions} />}
+        {loaded && (
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(min(20rem, 100%), 1fr))',
+              gridAutoRows: 'minmax(0, 1fr)',
+              height: 'clamp(14rem, 100dvh - 11rem, 40rem)',
+              gap: 'var(--spacer-2)',
+              marginTop: 'var(--spacer-3)',
+            }}
+          >
+            <section aria-label="OID tree" style={panelStyle}>
+              <OIDTree
+                definitions={loaded.module.definitions}
+                selected={selected}
+                onSelect={setSelected}
+              />
+            </section>
+            <section
+              key={selected?.name}
+              aria-label="Object details"
+              style={panelStyle}
+              tabIndex={0}
+            >
+              <OIDDetails definition={selected} />
+            </section>
+          </div>
+        )}
       </DialogBody>
     </DialogModal>
   )
