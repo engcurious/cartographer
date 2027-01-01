@@ -3,6 +3,7 @@ import { resolve } from 'node:path'
 import { type CollectionConfig, type File, type PayloadRequest, ValidationError } from 'payload'
 
 import { isAdminUser } from '../access/isAdminUser'
+import { browseMIBEndpoint } from '../mib/browse'
 import { readMIB } from '../mib/reader'
 import { MAX_MIB_BYTES, type MIBDiagnostic } from '../mib/types'
 
@@ -81,6 +82,8 @@ export const MIBs: CollectionConfig = {
     group: 'Configuration',
     hidden: ({ user }) => user?.role !== 'admin',
     useAsTitle: 'filename',
+    defaultDocumentLayout: 'table',
+    defaultColumns: ['filename', 'browse', 'description', 'notes', 'updatedAt'],
   },
   access: {
     create: isAdminUser,
@@ -88,6 +91,7 @@ export const MIBs: CollectionConfig = {
     update: isAdminUser,
     delete: isAdminUser,
   },
+  endpoints: [browseMIBEndpoint],
   disableDuplicate: true,
   versions: false,
   upload: {
@@ -128,6 +132,15 @@ export const MIBs: CollectionConfig = {
     afterError: [finishUpload],
   },
   fields: [
+    {
+      name: 'browse',
+      type: 'ui',
+      label: 'MIB Browser',
+      admin: {
+        disabled: { filter: true, groupBy: true },
+        components: { Cell: '/components/MIBBrowser#MIBBrowserCell' },
+      },
+    },
     { name: 'description', type: 'textarea' },
     { name: 'notes', type: 'textarea' },
   ],

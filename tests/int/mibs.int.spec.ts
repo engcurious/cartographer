@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { getPayload, handleEndpoints, type Payload, ValidationError } from 'payload'
@@ -91,6 +91,85 @@ function download(url: string, token?: string) {
 }
 
 describe('MIB Library', () => {
+  it('browses the stored file on demand without changing the document or bytes', async () => {
+    const doc = await upload('renamed.my')
+    using parse = vi.spyOn(reader, 'readMIB')
+    const options = {
+      collection: 'mibs',
+      user: admin.user,
+      overrideAccess: false,
+      depth: 0,
+    } as const
+    await payload.find(options)
+    const url = `/api/mibs/${doc.id}/browse`
+    for (const token of [undefined, regular.token]) {
+      expect((await download(url, token)).status).toBe(403)
+    }
+    expect((await download(url + '?filename=other.mib', admin.token)).status).toBe(400)
+    expect((await download(`/api/mibs/${randomUUID()}/browse`, admin.token)).status).toBe(404)
+    expect(parse).not.toHaveBeenCalled()
+
+    const response = await download(url, admin.token)
+    expect(response.status).toBe(200)
+    expect(response.headers.get('cache-control')).toContain('no-store')
+    const result = await response.json()
+    expect(result.filename).toBe(doc.filename)
+    expect(result.module.name).toBe('SNMPv2-MIB')
+    expect(result.module.definitions).toContainEqual(expect.objectContaining({ name: 'sysDescr' }))
+    expect(result.module.warnings).toBeInstanceOf(Array)
+    expect(parse).toHaveBeenCalledTimes(1)
+    expect(await payload.findByID({ ...options, id: doc.id })).toEqual(doc)
+    expect(await readFile(join(directory, 'mibs', doc.filename!))).toEqual(contents)
+  })
+
+  it('browses modules with zero normalized definitions', async () => {
+    const doc = await upload('conformance.mib', await bundled('SNMPv2-CONF'))
+    const response = await download(`/api/mibs/${doc.id}/browse`, admin.token)
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({
+      module: { name: 'SNMPv2-CONF', definitions: [] },
+    })
+  })
+
+  it('reports missing dependencies and resolves them on the next browse', async () => {
+    const doc = await upload('interfaces.mib', await bundled('IF-MIB'))
+    const url = `/api/mibs/${doc.id}/browse`
+    const incomplete = await download(url, admin.token)
+    expect(incomplete.status).toBe(422)
+    expect(await incomplete.json()).toEqual({ error: expect.stringContaining('missing') })
+    await upload('types.my', await bundled('IANAifType-MIB'))
+    const response = await download(url, admin.token)
+    expect(response.status).toBe(200)
+    expect((await response.json()).module.name).toBe('IF-MIB')
+  })
+
+  it('sanitizes reader failures and refuses missing or linked files', async () => {
+    const doc = await upload('device.mib')
+    const url = `/api/mibs/${doc.id}/browse`
+    const path = join(directory, 'mibs', doc.filename!)
+    using parse = vi.spyOn(reader, 'readMIB')
+    parse.mockRejectedValueOnce({ code: 'timeout', message: path })
+    const timeout = await download(url, admin.token)
+    expect(timeout.status).toBe(504)
+    expect(await timeout.json()).toEqual({ error: 'MIB parsing timed out.' })
+    parse.mockRejectedValueOnce(new Error(path))
+    const failure = await download(url, admin.token)
+    expect(await failure.json()).toEqual({ error: 'Unable to read or parse this MIB file.' })
+    await writeFile(path, 'broken')
+    const malformed = await download(url, admin.token)
+    expect(malformed.status).toBe(422)
+    expect(await malformed.json()).toEqual({ error: 'This MIB file could not be parsed.' })
+    await rm(path)
+    const missing = await download(url, admin.token)
+    expect(missing.status).toBe(404)
+    expect(await missing.json()).toEqual({ error: 'MIB file not found.' })
+    const outside = join(directory, 'outside.mib')
+    await writeFile(outside, contents)
+    await symlink(outside, path)
+    expect((await download(url, admin.token)).status).toBe(404)
+    expect(parse).toHaveBeenCalledTimes(3)
+  })
+
   it.each(['TEST.mib', 'TEST.txt', 'TEST.my', 'TEST.asn1', 'TEST'])(
     'preserves %s',
     async (name) => {

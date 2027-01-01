@@ -10,6 +10,7 @@ import { TagIcon as TagIcon_3817bf644402e67bfe6577f60ef982de } from '@payloadcms
 import { SystemInfoLabel as SystemInfoLabel_15d2841c03b7e96108d97cacde2b314c } from '../../../components/SystemInfoLabel'
 import { TestSNMPButton as TestSNMPButton_cbd39d296feffe9d09698b6580268914 } from '../../../components/TestSNMPButton'
 import { PasswordField as PasswordField_3817bf644402e67bfe6577f60ef982de } from '@payloadcms/ui'
+import { MIBBrowserCell as MIBBrowserCell_0684b1701c1dde0929b3d86ac73d5ed2 } from '../../../components/MIBBrowser'
 import { LLMInstructionsDescription as LLMInstructionsDescription_3817bf644402e67bfe6577f60ef982de } from '@payloadcms/ui'
 import { RscEntryLexicalCell as RscEntryLexicalCell_44fe37237e0ebf4470c9990d8cb7b07e } from '@payloadcms/richtext-lexical/rsc'
 import { RscEntryLexicalField as RscEntryLexicalField_44fe37237e0ebf4470c9990d8cb7b07e } from '@payloadcms/richtext-lexical/rsc'
@@ -48,6 +49,7 @@ export const importMap = {
   "/components/SystemInfoLabel#SystemInfoLabel": SystemInfoLabel_15d2841c03b7e96108d97cacde2b314c,
   "/components/TestSNMPButton#TestSNMPButton": TestSNMPButton_cbd39d296feffe9d09698b6580268914,
   "@payloadcms/ui#PasswordField": PasswordField_3817bf644402e67bfe6577f60ef982de,
+  "/components/MIBBrowser#MIBBrowserCell": MIBBrowserCell_0684b1701c1dde0929b3d86ac73d5ed2,
   "@payloadcms/ui#LLMInstructionsDescription": LLMInstructionsDescription_3817bf644402e67bfe6577f60ef982de,
   "@payloadcms/richtext-lexical/rsc#RscEntryLexicalCell": RscEntryLexicalCell_44fe37237e0ebf4470c9990d8cb7b07e,
   "@payloadcms/richtext-lexical/rsc#RscEntryLexicalField": RscEntryLexicalField_44fe37237e0ebf4470c9990d8cb7b07e,

@@ -1,0 +1,93 @@
+'use client'
+
+import {
+  Banner,
+  Button,
+  DialogBody,
+  DialogHeader,
+  DialogModal,
+  Pill,
+  Spinner,
+  useModal,
+} from '@payloadcms/ui'
+import { useEffect, useState } from 'react'
+
+import type { MIBModule } from '../mib/types'
+import type { Mib } from '../payload-types'
+
+type FileInfo = Pick<Mib, 'id' | 'filename'>
+
+export function MIBBrowserCell({ rowData }: { rowData: FileInfo }) {
+  const { openModal, modalState } = useModal()
+  const { id, filename } = rowData
+  const slug = `mib-browser-${id}`
+
+  return (
+    <>
+      <Button
+        type="button"
+        buttonStyle="secondary"
+        size="medium"
+        margin={false}
+        aria-haspopup="dialog"
+        onClick={(event) => {
+          event.stopPropagation()
+          openModal(slug)
+        }}
+      >
+        Browse
+      </Button>
+      {modalState[slug]?.isOpen && <MIBBrowser key={id} slug={slug} id={id} filename={filename} />}
+    </>
+  )
+}
+
+type Result = { filename: string; module: MIBModule } | { error: string }
+
+export function MIBBrowser({ id, filename, slug }: FileInfo & { slug: string }) {
+  const [result, setResult] = useState<Result>()
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const { signal } = controller
+    // Defer until after React's development-only mount/cleanup cycle.
+    queueMicrotask(async () => {
+      if (signal.aborted) return
+      try {
+        const response = await fetch(`/api/mibs/${encodeURIComponent(id)}/browse`, { signal })
+        const data: Result = await response.json()
+        if (signal.aborted) return
+        if (!('error' in data) && (!response.ok || !Array.isArray(data.module?.definitions))) {
+          throw new Error()
+        }
+        setResult(data)
+      } catch {
+        if (!signal.aborted) setResult({ error: 'Unable to load this MIB file.' })
+      }
+    })
+    return () => controller.abort()
+  }, [id])
+
+  const loaded = result && 'module' in result ? result : undefined
+  const count = loaded?.module.definitions.length
+
+  return (
+    <DialogModal slug={slug} size="large">
+      <DialogHeader title="MIB Browser" showClose>
+        {count !== undefined && (
+          <Pill>
+            {count.toLocaleString()} {count === 1 ? 'definition' : 'definitions'}
+          </Pill>
+        )}
+      </DialogHeader>
+      <DialogBody>
+        <div role="status" style={{ overflowWrap: 'anywhere' }}>
+          {loaded && <strong>{loaded.module.name}</strong>}
+          <p>{loaded?.filename ?? filename}</p>
+          {!result && <Spinner loadingText="Loading MIB…" />}
+          {result && 'error' in result && <Banner type="danger">{result.error}</Banner>}
+        </div>
+      </DialogBody>
+    </DialogModal>
+  )
+}
