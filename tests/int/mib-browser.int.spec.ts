@@ -126,10 +126,30 @@ it('loads only the open browser and discards closed or superseded requests', asy
     expect(treePanel().textContent).not.toContain('leftLeaf')
     expect(details()).toContain('A leaf object')
     expect(dialog()?.textContent).toContain('rightLeaf')
+    const input = treePanel().querySelector('input')!
+    const search = (value: string) => {
+      input.setRangeText(value, 0, input.value.length)
+      act(() => {
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+    }
+    search('right')
+    expect(details()).toContain('A leaf object')
+    expect(treePanel().textContent).not.toContain('leftLeaf')
+    selectObject('rightLeaf')
+    expect(details()).toContain('1.3.2.1')
+    search('A leaf object')
+    expect(treePanel().textContent).toContain('No matching objects found.')
+    expect(details()).toContain('1.3.2.1')
+    search('')
+    expect(treePanel().querySelector('[aria-pressed=true]')?.textContent).toBe('rightLeaf')
+    expect(details()).toContain('1.3.2.1')
+    search('leftLeaf')
     expect(request).toHaveBeenCalledTimes(3)
     await close()
 
     await act(async () => first.click())
+    expect(treePanel().querySelector('input')?.value).toBe('')
     expect(treePanel().querySelectorAll('code')).toHaveLength(3)
     expect(details()).toBe(prompt)
     await close()

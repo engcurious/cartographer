@@ -31,6 +31,14 @@ function render(...definitions: MIBDefinition[]) {
   )
 }
 
+function search(value: string) {
+  const input = container.querySelector('input')!
+  input.setRangeText(value, 0, input.value.length)
+  act(() => {
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+
 function oids() {
   return Array.from(container.querySelectorAll('code'), (code) => code.textContent)
 }
@@ -93,4 +101,79 @@ it('shows the empty state for empty modules and modules without numeric OIDs', (
   render(definition('type'))
   expect(container.textContent).toContain('no browsable OIDs')
   expect(container.querySelector('button')).toBeNull()
+})
+
+it('finds partial names inside collapsed branches and restores manual expansion after search', () => {
+  render(
+    definition('root', '1.3'),
+    definition('power', '1.3.1'),
+    definition('upsBatteryVoltage', '1.3.1.1'),
+    definition('other', '1.3.2'),
+    definition('sensor', '1.3.2.1'),
+  )
+  const toggle = (name: string) => {
+    const button = container.querySelector<HTMLButtonElement>(`[aria-label="${name}"]`)!
+    act(() => button.click())
+  }
+  toggle('Expand other')
+  const before = oids()
+  expect(before).toEqual(['1.3', '1.3.1', '1.3.2', '1.3.2.1'])
+  expect(container.querySelector('input')?.getAttribute('aria-label')).toBe('Search by name or OID')
+  search('  bAtTeRy  ')
+  expect(oids()).toEqual(['1.3', '1.3.1', '1.3.1.1'])
+  expect(container.querySelectorAll('button[aria-expanded=true]')).toHaveLength(2)
+  expect(container.querySelector('[aria-pressed=true]')).toBeNull()
+  toggle('Collapse power')
+  expect(oids()).toEqual(['1.3', '1.3.1'])
+  toggle('Expand power')
+  expect(oids()).toContain('1.3.1.1')
+  toggle('Collapse root')
+  search('voltage')
+  expect(oids()).toEqual(['1.3', '1.3.1', '1.3.1.1'])
+  search('.*')
+  expect(oids()).toEqual([])
+  expect(container.textContent).toContain('No matching objects found.')
+  act(() => container.querySelector('button')!.click())
+  expect(container.querySelector('input')?.value).toBe('')
+  expect(oids()).toEqual(before)
+})
+
+it('matches complete OIDs and prefixes at segment boundaries in numeric order', () => {
+  render(
+    definition('root', '1.3'),
+    definition('branch', '1.3.2'),
+    definition('ten', '1.3.2.10'),
+    definition('one', '1.3.2.1'),
+    definition('unrelated', '1.3.20'),
+  )
+  for (const query of ['1.3.2', ' .1.3.2 ', '1.3.2.']) {
+    search(query)
+    expect(oids()).toEqual(['1.3', '1.3.2', '1.3.2.1', '1.3.2.10'])
+  }
+  search('.1.3.2.1')
+  expect(oids()).toEqual(['1.3', '1.3.2', '1.3.2.1'])
+  search('1.3.2.11')
+  expect(oids()).toEqual([])
+  search('   ')
+  expect(oids()).toEqual(['1.3', '1.3.2', '1.3.20'])
+})
+
+it('finds aliases by name and keeps each definition selectable at its shared OID', () => {
+  const alias = definition('batteryAlias', '1.3.1')
+  const definitions = [definition('root', '1.3'), definition('original', '1.3.1'), alias]
+  const onSelect = vi.fn()
+  act(() => root.render(createElement(OIDTree, { definitions, onSelect })))
+  search('ALIAS')
+  expect(oids()).toEqual(['1.3', '1.3.1'])
+  expect(container.textContent).not.toContain('original')
+  const buttons = () => container.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')
+  act(() => buttons()[1].click())
+  expect(onSelect.mock.calls[0][0]).toBe(alias)
+  search('1.3.1')
+  expect(oids()).toEqual(['1.3', '1.3.1'])
+  expect(Array.from(buttons(), (button) => button.textContent)).toEqual([
+    'root',
+    'original',
+    'batteryAlias',
+  ])
 })

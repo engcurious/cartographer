@@ -1,6 +1,6 @@
 'use client'
 
-import { Banner, Button, ChevronIcon } from '@payloadcms/ui'
+import { Banner, Button, ChevronIcon, SearchInput } from '@payloadcms/ui'
 import { useMemo, useState } from 'react'
 
 import type { MIBDefinition } from '../mib/types'
@@ -40,6 +40,31 @@ function buildTree(definitions: readonly MIBDefinition[]) {
   return roots
 }
 
+function filterTree(roots: OIDNode[], query: string) {
+  const byOid = /^[\d.]+$/.test(query)
+  const prefix = query.replace(/^\./, '').replace(/\.$/, '')
+
+  function filter(nodes: OIDNode[]): OIDNode[] {
+    const results: OIDNode[] = []
+    for (const { oid, definitions, children } of nodes) {
+      const descendants = filter(children)
+      const matches = definitions.filter(({ name }) =>
+        byOid ? oid === prefix || oid.startsWith(prefix + '.') : name.toLowerCase().includes(query),
+      )
+      if (matches.length || descendants.length) {
+        results.push({
+          oid,
+          definitions: matches.length ? matches : definitions,
+          children: descendants,
+        })
+      }
+    }
+    return results
+  }
+
+  return filter(roots)
+}
+
 type Props = {
   definitions: readonly MIBDefinition[]
   selected?: MIBDefinition
@@ -49,19 +74,30 @@ type Props = {
 export function OIDTree({ definitions, selected, onSelect }: Props) {
   const roots = useMemo(() => buildTree(definitions), [definitions])
   const [expanded, setExpanded] = useState(() => new Set(roots.map((node) => node.oid)))
+  const [search, setSearch] = useState('')
+  const query = search.trim().toLowerCase()
+  const results = useMemo(() => (query ? filterTree(roots, query) : roots), [roots, query])
+  // Search starts fully expanded and never changes the unfiltered tree's expansion state.
+  const [collapsed, setCollapsed] = useState(new Set<string>())
+
+  function changeSearch(value: string) {
+    setSearch(value)
+    setCollapsed(new Set())
+  }
 
   function toggle(oid: string) {
-    const next = new Set(expanded)
+    const next = new Set(query ? collapsed : expanded)
     if (next.has(oid)) next.delete(oid)
     else next.add(oid)
-    setExpanded(next)
+    if (query) setCollapsed(next)
+    else setExpanded(next)
   }
 
   function renderNodes(nodes: OIDNode[], depth = 0) {
     return (
       <ul style={{ padding: 0, width: '100%' }}>
         {nodes.map(({ oid, definitions, children }) => {
-          const open = expanded.has(oid)
+          const open = query ? !collapsed.has(oid) : expanded.has(oid)
           return (
             <li
               key={oid}
@@ -137,9 +173,22 @@ export function OIDTree({ definitions, selected, onSelect }: Props) {
     )
   }
 
-  return roots.length ? (
-    renderNodes(roots)
-  ) : (
-    <Banner>This module contains no browsable OIDs.</Banner>
+  if (!roots.length) return <Banner>This module contains no browsable OIDs.</Banner>
+
+  return (
+    <div
+      style={{ display: 'flex', flexDirection: 'column', height: '100%', gap: 'var(--spacer-2)' }}
+    >
+      <SearchInput
+        placeholder="Search by name or OID"
+        autoComplete="off"
+        value={search}
+        onChange={changeSearch}
+        onClear={() => changeSearch('')}
+      />
+      <div style={{ overflow: 'auto' }}>
+        {results.length ? renderNodes(results) : <Banner>No matching objects found.</Banner>}
+      </div>
+    </div>
   )
 }
