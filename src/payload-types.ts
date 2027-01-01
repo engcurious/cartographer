@@ -162,6 +162,7 @@ export interface Config {
     tags: Tag;
     devices: Device;
     'snmp-credentials': SnmpCredential;
+    mibs: Mib;
     'payload-kv': PayloadKv;
     'payload-locked-documents': PayloadLockedDocument;
     'payload-preferences': PayloadPreference;
@@ -183,6 +184,7 @@ export interface Config {
     tags: TagsSelect<false> | TagsSelect<true>;
     devices: DevicesSelect<false> | DevicesSelect<true>;
     'snmp-credentials': SnmpCredentialsSelect<false> | SnmpCredentialsSelect<true>;
+    mibs: MibsSelect<false> | MibsSelect<true>;
     'payload-kv': PayloadKvSelect<false> | PayloadKvSelect<true>;
     'payload-locked-documents': PayloadLockedDocumentsSelect<false> | PayloadLockedDocumentsSelect<true>;
     'payload-preferences': PayloadPreferencesSelect<false> | PayloadPreferencesSelect<true>;
@@ -469,6 +471,45 @@ export interface SnmpCredential {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "mibs".
+ */
+export interface Mib {
+  id: string;
+  description?: string | null;
+  notes?: string | null;
+  createdBy?: {
+    relationTo: 'users';
+    value: string | User;
+  } | null;
+  updatedBy?: {
+    relationTo: 'users';
+    value: string | User;
+  } | null;
+  updatedAt: string;
+  createdAt: string;
+  url?: string | null;
+  thumbnailURL?: string | null;
+  filename?: string | null;
+  mimeType?: string | null;
+  filesize?: number | null;
+  width?: number | null;
+  height?: number | null;
+  _stored?: boolean | null;
+  _transforms?: UploadTransforms;
+  original?: {
+    filename?: string | null;
+    url?: string | null;
+    mimeType?: string | null;
+    filesize?: number | null;
+    width?: number | null;
+    height?: number | null;
+    prefix?: string | null;
+    _objectKey?: string | null;
+    _stored?: boolean | null;
+  };
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "payload-kv".
  */
 export interface PayloadKv {
@@ -514,6 +555,10 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'snmp-credentials';
         value: string | SnmpCredential;
+      } | null)
+    | ({
+        relationTo: 'mibs';
+        value: string | Mib;
       } | null);
   globalSlug?: string | null;
   user: {
@@ -734,6 +779,40 @@ export interface SnmpCredentialsSelect<T extends boolean = true> {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "mibs_select".
+ */
+export interface MibsSelect<T extends boolean = true> {
+  description?: T;
+  notes?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+  url?: T;
+  thumbnailURL?: T;
+  filename?: T;
+  mimeType?: T;
+  filesize?: T;
+  width?: T;
+  height?: T;
+  _stored?: T;
+  _transforms?: T;
+  original?:
+    | T
+    | {
+        filename?: T;
+        url?: T;
+        mimeType?: T;
+        filesize?: T;
+        width?: T;
+        height?: T;
+        prefix?: T;
+        _objectKey?: T;
+        _stored?: T;
+      };
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "payload-kv_select".
  */
 export interface PayloadKvSelect<T extends boolean = true> {
@@ -815,7 +894,7 @@ export interface CollectionsWidget {
 export interface CollectionQueryWidget {
   data?: {
     title?: string | null;
-    relatedCollection: 'users' | 'media' | 'folders' | 'tags' | 'devices' | 'snmp-credentials';
+    relatedCollection: 'users' | 'media' | 'folders' | 'tags' | 'devices' | 'snmp-credentials' | 'mibs';
     where?:
       | {
           [k: string]: unknown;
@@ -837,7 +916,7 @@ export interface CollectionQueryWidget {
  */
 export interface ActivityWidget {
   data?: {
-    excludedCollections?: ('users' | 'media' | 'folders' | 'tags' | 'devices' | 'snmp-credentials')[] | null;
+    excludedCollections?: ('users' | 'media' | 'folders' | 'tags' | 'devices' | 'snmp-credentials' | 'mibs')[] | null;
   };
   width: 'small' | 'medium' | 'large' | 'x-large' | 'full';
 }
@@ -847,7 +926,7 @@ export interface ActivityWidget {
  */
 export interface UploadDropzoneWidget {
   data?: {
-    excludedCollections?: 'media'[] | null;
+    excludedCollections?: ('media' | 'mibs')[] | null;
   };
   width: 'x-small' | 'small' | 'medium' | 'large' | 'x-large' | 'full';
 }
