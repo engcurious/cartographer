@@ -4,7 +4,8 @@ import { getCiphers } from 'node:crypto'
 import snmp from 'net-snmp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { snmpGet, type SnmpCredentials } from '@/snmp/client'
+import { allowAddress } from '@/snmp/destination'
+import { snmpGet, snmpWalk, type SnmpCredentials, type SnmpWalkOptions } from '@/snmp/client'
 
 const lookup = vi.hoisted(() => vi.fn())
 vi.mock('node:dns/promises', () => ({ lookup }))
@@ -31,13 +32,15 @@ const encrypted = {
   privPassword: 'test-priv-key',
 } as const
 
-describe('snmpGet', () => {
+describe('SNMP client', () => {
+  const subtree =
+    vi.fn<(oid: string, count: number, feed: snmp.FeedCallback, done: snmp.DoneCallback) => void>()
   const get = vi.fn<(oids: string[], callback: snmp.GetSetCallback) => void>()
   const close = vi.fn()
   let session: EventEmitter
 
   beforeEach(() => {
-    session = Object.assign(new EventEmitter(), { get, close })
+    session = Object.assign(new EventEmitter(), { get, subtree, close })
     const mock = session as unknown as snmp.Session
     vi.spyOn(snmp, 'createSession').mockReturnValue(mock)
     vi.spyOn(snmp, 'createV3Session').mockReturnValue(mock)
@@ -54,6 +57,7 @@ describe('snmpGet', () => {
   it('refuses browser execution', async () => {
     vi.stubGlobal('window', {})
     await expect(snmpGet(options)).rejects.toThrow('SNMP requires a Node.js server')
+    await expect(snmpWalk({ ...options, oid })).rejects.toThrow('SNMP requires a Node.js server')
     expect(snmp.createSession).not.toHaveBeenCalled()
   })
 
@@ -358,5 +362,254 @@ describe('snmpGet', () => {
     await result
     expect(close).toHaveBeenCalledOnce()
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  describe('snmpWalk', () => {
+    const root = '1.3.6.1.2.1.2.2.1.2'
+    const walk = { host: options.host, credentials: options.credentials, oid: root }
+    const instance = (index: number) => ({ ...reading, oid: root + '.' + index })
+
+    it.each([
+      ['v1', snmp.Version1, snmp.PduType.GetNextRequest],
+      ['v2c', snmp.Version2c, snmp.PduType.GetBulkRequest],
+    ] as const)(
+      'runs real %s traversal against simulated UDP replies',
+      async (version, protocol, pduType) => {
+        const socket = Object.assign(new EventEmitter(), {
+          ref: vi.fn(),
+          unref: vi.fn(),
+          close,
+          send: vi.fn((_packet, _offset, _length, _port, _target, sent) => sent(null)),
+        })
+        const native = new snmp.Session(options.host, options.credentials.community, {
+          version: protocol,
+          dgramModule: { createSocket: () => socket },
+        })
+        vi.mocked(snmp.createSession).mockReturnValueOnce(native)
+        const requests = vi.spyOn(native, 'registerRequest')
+        const pending = snmpWalk({ ...walk, credentials: { ...walk.credentials, version } })
+        expect(snmp.createSession).toHaveBeenCalledWith(
+          walk.host,
+          walk.credentials.community,
+          expect.objectContaining({ version: protocol }),
+        )
+        // Use the library's own encoder and decoder, replacing only the datagram transport.
+        function reply(varbinds: snmp.Varbind[], status = 0) {
+          const { message } = requests.mock.calls.at(-1)![0]
+          const response = message.pdu.getResponsePduForRequest()
+          response.varbinds = varbinds
+          response.errorStatus = status
+          socket.emit('message', message.createResponseForRequest(response).toBuffer())
+        }
+        reply([instance(2)])
+        reply([instance(10)])
+        if (version === 'v1') reply([instance(10)], snmp.ErrorStatus.NoSuchName)
+        else reply([{ oid: instance(10).oid, type: snmp.ObjectType.EndOfMibView, value: null }])
+        expect(await pending).toEqual({
+          results: [2, 10].map((i) => ({ ...instance(i), type: 'TimeTicks' })),
+          truncated: false,
+        })
+        expect(requests.mock.calls.map(([req]) => req.message.pdu.varbinds[0].oid)).toEqual([
+          root,
+          instance(2).oid,
+          instance(10).oid,
+        ])
+        for (const [req] of requests.mock.calls) {
+          expect(req.message.pdu.type).toBe(pduType)
+          if (version === 'v2c') expect(req.message.pdu.options.maxRepetitions).toBe(10)
+        }
+        expect(close).toHaveBeenCalledOnce()
+      },
+    )
+
+    it('ends an empty walk at an end-of-MIB marker without returning it', async () => {
+      const pending = snmpWalk(walk)
+      const feed = subtree.mock.calls[0][2]
+      expect(feed([{ oid: root, type: snmp.ObjectType.EndOfMibView, value: null }])).toBe(true)
+      await expect(pending).resolves.toEqual({ results: [], truncated: false })
+      expect(close).toHaveBeenCalledOnce()
+    })
+
+    it('preserves binary instances and Counter64 and stops at a sibling with a similar prefix', async () => {
+      const packet = Buffer.concat([Buffer.from(walk.credentials.community), Buffer.from([0, 255])])
+      const pending = snmpWalk(walk)
+      const [base, repetitions, feed, done] = subtree.mock.calls[0]
+      expect([base, repetitions]).toEqual([root, 10])
+      feed([{ oid: root + '.2.7', type: snmp.ObjectType.OctetString, value: packet.subarray(-2) }])
+      expect(
+        feed([
+          {
+            oid: root + '.10.1',
+            type: snmp.ObjectType.Counter64,
+            value: Buffer.from('00ffffffffffffffff', 'hex'),
+          },
+          { ...reading, oid: root + '0.1' },
+        ]),
+      ).toBe(true)
+      const result = await pending
+      expect(feed([instance(11)])).toBe(true)
+      done(new Error('late'))
+      expect(result).toEqual({
+        results: [
+          { oid: root + '.2.7', type: 'OctetString', value: Buffer.from([0, 255]) },
+          { oid: root + '.10.1', type: 'Counter64', value: '18446744073709551615' },
+        ],
+        truncated: false,
+      })
+      expect((result.results[0].value as Buffer).buffer.byteLength).toBe(2)
+      expect(get).not.toHaveBeenCalled()
+      expect(close).toHaveBeenCalledOnce()
+    })
+
+    it.each([
+      { version: 'v3', username: 'reader', securityLevel: 'noAuthNoPriv' },
+      v3,
+      encrypted,
+    ] as const)(
+      'uses $securityLevel with an authorized resolved address and handles an empty subtree',
+      async (credentials) => {
+        lookup.mockResolvedValueOnce({ address: 'fd00::1' })
+        const allowed = vi.fn(allowAddress)
+        subtree.mockImplementationOnce((_oid, _count, _feed, done) => done(null))
+        await expect(
+          snmpWalk({
+            ...walk,
+            credentials,
+            host: 'router.example',
+            port: 1161,
+            retries: 0,
+            timeout: 500,
+            allowAddress: allowed,
+          }),
+        ).resolves.toEqual({ results: [], truncated: false })
+        expect(allowed).toHaveBeenCalledWith('fd00::1')
+        expect(snmp.createV3Session).toHaveBeenCalledWith(
+          'fd00::1',
+          expect.objectContaining({
+            level: snmp.SecurityLevel[credentials.securityLevel],
+          }),
+          expect.objectContaining({ transport: 'udp6', port: 1161, retries: 0, timeout: 500 }),
+        )
+        expect(close).toHaveBeenCalledOnce()
+      },
+    )
+
+    it.each([
+      { oid: 'sysName' },
+      { oid: '2.40.1' },
+      { oid: '1..3' },
+      { oid: [root] },
+      { host: ' ' },
+      { port: 0 },
+      { retries: 4 },
+      { credentials: { ...encrypted, privProtocol: 'AES192' } },
+    ])('rejects invalid WALK input (#%#)', async (input) => {
+      await expect(snmpWalk({ ...walk, ...input } as SnmpWalkOptions)).rejects.toThrow(/SNMP/)
+      expect(snmp.createSession).not.toHaveBeenCalled()
+      expect(snmp.createV3Session).not.toHaveBeenCalled()
+    })
+
+    it('rejects an unauthorized DNS result before opening the session', async () => {
+      lookup.mockResolvedValueOnce({ address: options.host })
+      await expect(snmpWalk({ ...walk, host: 'router.example', allowAddress })).rejects.toThrow(
+        'SNMP destination not allowed',
+      )
+      expect(snmp.createSession).not.toHaveBeenCalled()
+    })
+
+    it.each([root, instance(10).oid, instance(9).oid, root + '.bad'])(
+      'stops invalid or non-increasing OID %s',
+      async (oid) => {
+        const pending = snmpWalk(walk)
+        const feed = subtree.mock.calls[0][2]
+        feed([instance(10)])
+        expect(feed([{ ...reading, oid }])).toBe(true)
+        await expect(pending).rejects.toThrow('Invalid SNMP response')
+        expect(close).toHaveBeenCalledOnce()
+      },
+    )
+
+    it('stops after 100 instances and cleans cached keys on early termination', async () => {
+      const pending = snmpWalk({ ...walk, credentials: encrypted })
+      const cache = snmp.Authentication.authToKeyCache
+      const key = snmp.Authentication.computeCacheKey(
+        snmp.AuthProtocols.sha256,
+        v3.authPassword,
+        Buffer.from('engine'),
+      )
+      cache[key] = Buffer.alloc(32)
+      const feed = subtree.mock.calls[0][2]
+      for (let i = 0; i < 10; i++) {
+        const stop = feed(Array.from({ length: 10 }, (_, j) => instance(i * 10 + j + 1)))
+        expect(Boolean(stop)).toBe(i === 9)
+      }
+      const result = await pending
+      expect(result.truncated).toBe(true)
+      expect(result.results).toHaveLength(100)
+      expect(result.results.at(-1)?.oid).toBe(root + '.100')
+      expect(cache[key]).toBeUndefined()
+      expect(close).toHaveBeenCalledOnce()
+    })
+
+    it.each([16384, 16385])('bounds the combined value size across batches (%i)', async (size) => {
+      const pending = snmpWalk(walk)
+      const feed = subtree.mock.calls[0][2]
+      feed([{ ...instance(1), type: snmp.ObjectType.OctetString, value: 'é'.repeat(8192) }])
+      expect(
+        feed([{ ...instance(2), type: snmp.ObjectType.Opaque, value: Buffer.alloc(size) }]),
+      ).toBe(true)
+      const result = await pending
+      expect(result.truncated).toBe(true)
+      expect(result.results).toHaveLength(size === 16384 ? 2 : 1)
+      expect(close).toHaveBeenCalledOnce()
+    })
+
+    it('rejects malformed bindings without throwing from a feed callback', async () => {
+      const pending = snmpWalk(walk)
+      const feed = subtree.mock.calls[0][2]
+      expect(
+        feed([{ ...instance(1), type: snmp.ObjectType.Counter64, value: Buffer.alloc(10) }]),
+      ).toBe(true)
+      await expect(pending).rejects.toThrow('Invalid SNMP response')
+      expect(close).toHaveBeenCalledOnce()
+    })
+
+    it('rejects partial walks on request failure without exposing secrets', async () => {
+      const pending = snmpWalk({ ...walk, credentials: encrypted })
+      const [, , feed, done] = subtree.mock.calls[0]
+      feed([instance(1)])
+      done(
+        new snmp.ResponseInvalidError(
+          v3.authPassword,
+          snmp.ResponseInvalidCode.EAuthFailure,
+          encrypted,
+        ),
+      )
+      await expect(pending).rejects.toThrow(
+        new Error('SNMP authentication or privacy check failed'),
+      )
+      await expect(pending).rejects.not.toHaveProperty('info')
+      expect(close).toHaveBeenCalledOnce()
+    })
+
+    it('enforces one 15 second deadline across DNS and multiple batches', async () => {
+      vi.useFakeTimers()
+      lookup.mockImplementationOnce(
+        () => new Promise((resolve) => setTimeout(() => resolve({ address: '10.1.2.3' }), 5000)),
+      )
+      const pending = snmpWalk({ ...walk, host: 'router.example', allowAddress, timeout: 30000 })
+      const rejected = expect(pending).rejects.toThrow('SNMP request timed out')
+      await vi.advanceTimersByTimeAsync(5000)
+      const feed = subtree.mock.calls[0][2]
+      feed([instance(1)])
+      await vi.advanceTimersByTimeAsync(9999)
+      feed([instance(2)])
+      expect(close).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      await rejected
+      expect(feed([instance(3)])).toBe(true)
+      expect(close).toHaveBeenCalledOnce()
+      expect(vi.getTimerCount()).toBe(0)
+    })
   })
 })

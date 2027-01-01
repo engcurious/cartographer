@@ -39,15 +39,23 @@ type V3Credentials = {
 
 export type SnmpCredentials = { version: 'v1' | 'v2c'; community: string } | V3Credentials
 
-export type SnmpGetOptions = {
+type SessionOptions = {
   host: string
   credentials: SnmpCredentials
-  oids: readonly string[]
   /** Check the exact resolved IP before opening a session. */
   allowAddress?: (address: string) => boolean
   port?: number
   timeout?: number
   retries?: number
+}
+
+export type SnmpGetOptions = SessionOptions & { oids: readonly string[] }
+export type SnmpWalkOptions = SessionOptions & { oid: string }
+
+export type SnmpWalkResult = {
+  results: SnmpResult[]
+  /** A limit stopped traversal before the end of the subtree could be confirmed. */
+  truncated: boolean
 }
 
 export type SnmpResult = {
@@ -178,59 +186,56 @@ function requestError(error: unknown) {
   return new Error('SNMP network or session error')
 }
 
-function readResults(bindings: snmp.Varbind[], oids: readonly string[]): SnmpResult[] {
-  if (bindings.length !== oids.length) throw new Error('Invalid SNMP response')
-  let bytes = 0
-  return bindings.map((binding, index) => {
-    const { oid, type, value } = binding
-    if (oid !== oids[index] || typeof type !== 'number' || !snmp.ObjectType[type]) {
-      throw new Error('Invalid SNMP response')
-    }
-    const name = snmp.ObjectType[type]
-    if (snmp.isVarbindError(binding)) return { oid, type: name, value: null, error: name }
+const maxValueBytes = 32 * 1024
 
-    bytes += typeof value === 'string' || Buffer.isBuffer(value) ? Buffer.byteLength(value) : 8
-    if (bytes > 32768) throw new Error('SNMP response too large')
-    if (type === snmp.ObjectType.Counter64) {
-      // BER may include a leading zero to keep the unsigned value positive.
-      if (
-        !Buffer.isBuffer(value) ||
-        !value.length ||
-        value.length > 9 ||
-        (value.length === 9 && value[0] !== 0)
-      ) {
-        throw new Error('Invalid SNMP Counter64')
-      }
-      return { oid, type: name, value: BigInt('0x' + value.toString('hex')).toString() }
-    }
-    if (Buffer.isBuffer(value)) {
-      // A view of the UDP packet could expose the community through its backing store.
-      const copy = Buffer.alloc(value.length)
-      value.copy(copy)
-      return { oid, type: name, value: copy }
-    }
-    if (
-      value !== null &&
-      typeof value !== 'number' &&
-      typeof value !== 'boolean' &&
-      typeof value !== 'string'
-    ) {
-      throw new Error('Invalid SNMP value')
-    }
-    return { oid, type: name, value }
-  })
+function valueBytes(binding: snmp.Varbind) {
+  if (snmp.isVarbindError(binding)) return 0
+  const { value } = binding
+  return typeof value === 'string' || Buffer.isBuffer(value) ? Buffer.byteLength(value) : 8
 }
 
-/** Node.js only. The caller must authorize the managed device before supplying its host. */
-export async function snmpGet({
+function readResult(binding: snmp.Varbind): SnmpResult {
+  const { oid, type, value } = binding
+  if (typeof type !== 'number' || !snmp.ObjectType[type]) throw new Error('Invalid SNMP response')
+  const name = snmp.ObjectType[type]
+  if (snmp.isVarbindError(binding)) return { oid, type: name, value: null, error: name }
+
+  if (type === snmp.ObjectType.Counter64) {
+    // BER may include a leading zero to keep the unsigned value positive.
+    if (
+      !Buffer.isBuffer(value) ||
+      !value.length ||
+      value.length > 9 ||
+      (value.length === 9 && value[0] !== 0)
+    ) {
+      throw new Error('Invalid SNMP Counter64')
+    }
+    return { oid, type: name, value: BigInt('0x' + value.toString('hex')).toString() }
+  }
+  if (Buffer.isBuffer(value)) {
+    // A view of the UDP packet could expose the community through its backing store.
+    const copy = Buffer.alloc(value.length)
+    value.copy(copy)
+    return { oid, type: name, value: copy }
+  }
+  if (
+    value !== null &&
+    typeof value !== 'number' &&
+    typeof value !== 'boolean' &&
+    typeof value !== 'string'
+  ) {
+    throw new Error('Invalid SNMP value')
+  }
+  return { oid, type: name, value }
+}
+
+function connectionSettings({
   host,
-  credentials,
-  oids,
-  allowAddress,
   port = 161,
   timeout = 3000,
   retries = 1,
-}: SnmpGetOptions): Promise<SnmpResult[]> {
+  ...rest
+}: SessionOptions) {
   if (typeof window !== 'undefined') throw new Error('SNMP requires a Node.js server')
   if (!validHost(host)) throw new Error('Invalid SNMP host')
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid SNMP port')
@@ -240,10 +245,23 @@ export async function snmpGet({
   if (!Number.isInteger(retries) || retries < 0 || retries > 3) {
     throw new Error('Invalid SNMP retries')
   }
-  const requested = Array.isArray(oids) && oids.length <= 32 ? [...oids] : []
-  if (!requested.length || !requested.every(validOid)) {
-    throw new Error('Expected 1 to 32 numeric SNMP OIDs')
-  }
+  return { host, port, timeout, retries, ...rest }
+}
+
+type Done<T> = (error: unknown, result?: T) => void
+
+async function withSession<T>(
+  {
+    host,
+    credentials,
+    allowAddress,
+    port,
+    timeout,
+    retries,
+  }: ReturnType<typeof connectionSettings>,
+  send: (session: snmp.Session, done: Done<T>) => void,
+  deadlineMs?: number,
+): Promise<T> {
   if (!credentials || !['v1', 'v2c', 'v3'].includes(credentials.version)) {
     throw new Error('Unsupported SNMP version')
   }
@@ -255,7 +273,7 @@ export async function snmpGet({
   const context = version === 'v3' ? credentials.contextName : undefined
 
   // Bound DNS and stalled sessions too. v3 can require discovery and clock synchronization.
-  const maxWait = timeout * (retries + 1) * (version === 'v3' ? 3 : 1) + 1000
+  const maxWait = deadlineMs ?? timeout * (retries + 1) * (version === 'v3' ? 3 : 1) + 1000
   const timedOut = new Error('SNMP request timed out')
   const denied = new Error('SNMP destination not allowed')
   let timer: NodeJS.Timeout | undefined
@@ -263,7 +281,6 @@ export async function snmpGet({
     timer = setTimeout(() => reject(timedOut), maxWait)
   })
   let session: snmp.Session | undefined
-  let bindings: snmp.Varbind[]
   try {
     const address = isIP(host) ? host : (await Promise.race([lookup(host), deadline])).address
     if (allowAddress && !allowAddress(address)) throw denied
@@ -274,7 +291,7 @@ export async function snmpGet({
       transport: isIP(address) === 6 ? 'udp6' : 'udp4',
       reportOidMismatchErrors: true,
     } as const
-    const request = new Promise<snmp.Varbind[]>((resolve, reject) => {
+    const request = new Promise<T>((resolve, reject) => {
       session =
         typeof auth === 'string'
           ? snmp.createSession(address, auth, {
@@ -284,12 +301,12 @@ export async function snmpGet({
           : snmp.createV3Session(address, auth, { ...options, context })
       session.on('error', reject)
       session.on('close', () => reject(new Error()))
-      session.get(requested, (error, bindings) => {
-        if (error || !bindings) reject(error)
-        else resolve(bindings)
+      send(session, (error, result) => {
+        if (error || result == null) reject(error)
+        else resolve(result)
       })
     })
-    bindings = await Promise.race([request, deadline])
+    return await Promise.race([request, deadline])
   } catch (error) {
     if (error === timedOut || error === denied) throw error
     throw requestError(error)
@@ -302,5 +319,82 @@ export async function snmpGet({
     }
     if (typeof auth !== 'string') clearCachedKeys(auth)
   }
-  return readResults(bindings, requested)
+}
+
+/** Node.js only. The caller must authorize the managed device before supplying its host. */
+export async function snmpGet({ oids, ...options }: SnmpGetOptions): Promise<SnmpResult[]> {
+  const settings = connectionSettings(options)
+  const requested = Array.isArray(oids) && oids.length <= 32 ? [...oids] : []
+  if (!requested.length || !requested.every(validOid)) {
+    throw new Error('Expected 1 to 32 numeric SNMP OIDs')
+  }
+  const bindings = await withSession<snmp.Varbind[]>(settings, (session, done) =>
+    session.get(requested, done),
+  )
+  if (bindings.length !== requested.length) throw new Error('Invalid SNMP response')
+  let bytes = 0
+  return bindings.map((binding, index) => {
+    if (binding.oid !== requested[index]) throw new Error('Invalid SNMP response')
+    bytes += valueBytes(binding)
+    if (bytes > maxValueBytes) throw new Error('SNMP response too large')
+    return readResult(binding)
+  })
+}
+
+const oidOrder = new Intl.Collator('en', { numeric: true })
+
+/** Node.js only. Authorize the managed device before walking its subtree. */
+export async function snmpWalk({ oid, ...options }: SnmpWalkOptions): Promise<SnmpWalkResult> {
+  const settings = connectionSettings(options)
+  if (!validOid(oid)) throw new Error('Expected one numeric SNMP OID')
+  let stopped = false
+
+  function walk(session: snmp.Session, done: Done<SnmpWalkResult>) {
+    const results: SnmpResult[] = []
+    let previous = oid
+    let bytes = 0
+
+    function finish(error: Error | null, truncated = false) {
+      if (!stopped) {
+        stopped = true
+        done(error, { results, truncated })
+      }
+      return true
+    }
+
+    function feed(bindings: snmp.Varbind[]) {
+      if (stopped) return true
+      try {
+        for (const binding of bindings) {
+          if (binding.type === snmp.ObjectType.EndOfMibView) return finish(null)
+          const next = binding.oid
+          // net-snmp's ordering check permits equal OIDs, including the root.
+          if (!validOid(next) || oidOrder.compare(previous, next) >= 0) {
+            throw new Error('Invalid SNMP OID order')
+          }
+          if (!next.startsWith(oid + '.')) return finish(null)
+          bytes += valueBytes(binding)
+          if (bytes > maxValueBytes) return finish(null, true)
+          results.push(readResult(binding))
+          if (results.length === 100 || bytes === maxValueBytes) return finish(null, true)
+          previous = next
+        }
+      } catch {
+        return finish(
+          new snmp.ResponseInvalidError(
+            'Invalid binding',
+            snmp.ResponseInvalidCode.EUnexpectedResponse,
+          ),
+        )
+      }
+    }
+
+    session.subtree(oid, 10, feed, finish)
+  }
+
+  try {
+    return await withSession(settings, walk, 15_000)
+  } finally {
+    stopped = true
+  }
 }
