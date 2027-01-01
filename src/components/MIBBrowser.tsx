@@ -14,6 +14,7 @@ import { useEffect, useState } from 'react'
 
 import type { MIBModule } from '../mib/types'
 import type { Mib } from '../payload-types'
+import { OIDTree } from './OIDTree'
 
 type FileInfo = Pick<Mib, 'id' | 'filename'>
 
@@ -87,6 +88,7 @@ export function MIBBrowser({ id, filename, slug }: FileInfo & { slug: string }) 
           {!result && <Spinner loadingText="Loading MIB…" />}
           {result && 'error' in result && <Banner type="danger">{result.error}</Banner>}
         </div>
+        {loaded && <OIDTree definitions={loaded.module.definitions} />}
       </DialogBody>
     </DialogModal>
   )

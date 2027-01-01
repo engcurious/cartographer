@@ -24,6 +24,22 @@ it('loads only the open browser and discards closed or superseded requests', asy
       module: { name: 'SECOND-MIB', definitions: [] },
     }),
   )
+  const tree = {
+    filename: 'first.my',
+    module: {
+      name: 'FIRST-MIB',
+      definitions: [
+        { name: 'root', oid: '1.3' },
+        { name: 'left', oid: '1.3.1' },
+        { name: 'right', oid: '1.3.2' },
+        { name: 'leftLeaf', oid: '1.3.1.1' },
+        { name: 'rightLeaf', oid: '1.3.2.1' },
+        { name: 'typeOnly' },
+      ],
+    },
+  }
+  request.mockResolvedValueOnce(Response.json(tree))
+  request.mockResolvedValueOnce(Response.json(tree))
   request.mockResolvedValueOnce(Response.json({ error: 'MIB file not found.' }, { status: 404 }))
 
   const container = document.createElement('div')
@@ -73,11 +89,33 @@ it('loads only the open browser and discards closed or superseded requests', asy
     expect(request.mock.calls[1][0]).toBe('/api/mibs/second/browse')
     expect(dialog()?.textContent).toContain('SECOND-MIB')
     expect(dialog()?.textContent).toContain('0 definitions')
+    expect(dialog()?.textContent).toContain('no browsable OIDs')
     expect(dialog()?.textContent).not.toContain('first.my')
     await close()
 
-    await act(async () => second.click())
+    await act(async () => first.click())
+    expect(dialog()?.textContent).toContain('6 definitions')
+    expect(dialog()?.textContent).not.toContain('typeOnly')
+    expect(dialog()?.querySelectorAll('code')).toHaveLength(3)
+    const [left, right] = dialog()!.querySelectorAll<HTMLButtonElement>(
+      'button[aria-expanded=false]',
+    )
+    act(() => left.click())
+    expect(dialog()?.textContent).toContain('leftLeaf')
+    expect(dialog()?.textContent).not.toContain('rightLeaf')
+    act(() => right.click())
+    act(() => left.click())
+    expect(dialog()?.textContent).not.toContain('leftLeaf')
+    expect(dialog()?.textContent).toContain('rightLeaf')
     expect(request).toHaveBeenCalledTimes(3)
+    await close()
+
+    await act(async () => first.click())
+    expect(dialog()?.querySelectorAll('code')).toHaveLength(3)
+    await close()
+
+    await act(async () => second.click())
+    expect(request).toHaveBeenCalledTimes(5)
     expect(dialog()?.textContent).toContain('MIB file not found.')
     expect(dialog()?.textContent).not.toContain('SECOND-MIB')
     await close()
