@@ -11,6 +11,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import snmp from 'net-snmp'
 
 import { validNumericOid } from '../snmp/oids.ts'
@@ -26,6 +27,8 @@ import {
 type Raw = {
   ObjectName?: string
   MACRO?: string
+  'TYPE NOTATION'?: Record<string, unknown>
+  'VALUE NOTATION'?: Record<string, unknown>
   OID?: string
   'OBJECT IDENTIFIER'?: string
   DESCRIPTION?: string
@@ -99,10 +102,11 @@ function discover(directory: string) {
 
 // Check the envelope only. ModuleStore remains responsible for the SMI grammar.
 let remaining = 8 * 1024 * 1024
-function prepare(path: string, index: number) {
+function prepare(path: string, index?: number) {
   const stat = statSync(path)
   if (!stat.isFile() || !stat.size) fail('invalid-file', 'Expected a nonempty MIB file.')
-  remaining -= stat.size
+  // Bundled modules already have unique, trusted paths and are outside the user input budget.
+  if (index !== undefined) remaining -= stat.size
   if (stat.size > MAX_MIB_BYTES || remaining < 0) fail('limit', 'MIB input exceeds the size limit.')
 
   const source = readFileSync(path, 'utf8')
@@ -127,7 +131,7 @@ function prepare(path: string, index: number) {
   }
 
   // ModuleStore keys input buffers by basename. Give each checked snapshot its own name.
-  const file = isAbsolute(path) ? `input-${index}.mib` : path
+  const file = index !== undefined && isAbsolute(path) ? `input-${index}.mib` : path
   if (file !== path) writeFileSync(file, source)
   return { name, file, text, importText: importText ?? '' }
 }
@@ -179,11 +183,15 @@ function load(
   const entries = Object.values<Raw>(data).filter(
     (raw): raw is Raw & { ObjectName: string } => typeof raw.ObjectName === 'string',
   )
-  // Duplicate or dropped assignments can otherwise appear to load successfully.
-  if (
-    !entries.length ||
-    (!/\bMACRO\s*::=/.test(text) && text.match(/::=/g)?.length !== entries.length + 1)
-  ) {
+  // ModuleStore exposes macros by name and notation, without an ObjectName.
+  const macros = text.match(/\sMACRO\s*::=\s*BEGIN\b/g)?.length ?? 0
+  if (macros) {
+    const parsed = Object.values<Raw>(data).filter(
+      (raw) => raw['TYPE NOTATION'] && raw['VALUE NOTATION'],
+    )
+    if (parsed.length !== macros || text.match(/\bEND\b/g)?.length !== macros + 1)
+      fail('invalid-module', `Incomplete or duplicate macros in ${name}.`)
+  } else if (!entries.length || text.match(/::=/g)?.length !== entries.length + 1) {
     fail('invalid-module', `Incomplete or duplicate definitions in ${name}.`)
   }
   for (const raw of entries) {
@@ -272,18 +280,31 @@ function normalize({ name, text, entries, imports, lookup }: ReturnType<typeof l
     else if (item.type === 'DESCRIPTION' && revisions.length)
       revisions[revisions.length - 1].description = item.value
   }
-  const tables = new Set<string>()
+  // The original SMI OBJECT-TYPE macro has no INDEX clause.
+  const notation = lookup('OBJECT-TYPE')?.['TYPE NOTATION']
+  const legacy = notation && 'ACCESS' in notation && !('INDEX' in notation)
+  const tables = new Map<string, string>()
   const rows = new Set<string>()
   for (const raw of entries) {
     if (!raw.OID) continue
-    if (syntaxName(raw.SYNTAX)?.startsWith('SEQUENCE OF ')) tables.add(raw.OID)
+    const syntax = syntaxName(raw.SYNTAX)
+    if (syntax?.startsWith('SEQUENCE OF ')) tables.set(raw.OID, syntax.slice('SEQUENCE OF '.length))
     if (raw.INDEX || raw.AUGMENTS) rows.add(raw.OID)
   }
 
   function classify(raw: Raw, parentOid?: string): MIBDefinition['kind'] {
     const { OID, MACRO } = raw
-    if (OID && parentOid && tables.has(parentOid) && !rows.has(OID)) {
-      fail('invalid-module', `Missing INDEX or AUGMENTS on ${name}.${raw.ObjectName}.`)
+    const rowType = parentOid && tables.get(parentOid)
+    if (OID && rowType && !rows.has(OID)) {
+      if (
+        !legacy ||
+        !raw.ACCESS ||
+        rowType !== syntaxName(raw.SYNTAX) ||
+        lookup(rowType)?.MACRO !== 'SEQUENCE'
+      ) {
+        fail('invalid-module', `Missing INDEX or AUGMENTS on ${name}.${raw.ObjectName}.`)
+      }
+      rows.add(OID)
     }
     if (MACRO === undefined && OID) return 'branch'
     if (MACRO === 'MODULE-IDENTITY') return 'moduleIdentity'
@@ -322,12 +343,16 @@ function normalize({ name, text, entries, imports, lookup }: ReturnType<typeof l
     describeSyntax(def, raw, lookup, warn)
     if (
       (kind === 'textualConvention' && !def.syntax) ||
-      (raw.MACRO === 'OBJECT-TYPE' && !def.description)
+      (raw.MACRO === 'OBJECT-TYPE' && !legacy && !def.description)
     ) {
       warn(`Incomplete metadata for ${def.name}.`)
     }
     return def
   })
+  // ModuleStore uses the last loaded OBJECT-TYPE macro, which may lack UNITS.
+  if (/\bUNITS\b/.test(text) && !definitions.some((def) => def.units)) {
+    warn('Units were not retained by the parser.')
+  }
   // ModuleStore can silently discard textual convention metadata.
   if (/\bDISPLAY-HINT\b/.test(text) && !definitions.some((def) => def.displayHint)) {
     warn('Display hints were not retained by the parser.')
@@ -355,9 +380,16 @@ function read(): MIBModule {
   if (supplied.size !== inputs.length) fail('conflict', 'Supply only one file per MIB module.')
   let store: Store = snmp.createModuleStore()
   const bases = store.getModuleNames(true)
-  // Reusing a preloaded module name merges revisions and leaves stale translations.
-  const baseModules = bases.filter((base) => !supplied.has(base))
-  if (baseModules.length !== bases.length) store = snmp.createModuleStore({ baseModules })
+  const bundled = new Map<string, string>()
+  if (bases.some((base) => supplied.has(base))) {
+    // Preloading a dependent without its supplied base can fail during store creation.
+    // Start clean and resolve only the required bundled imports, after supplied files.
+    store = snmp.createModuleStore({ baseModules: [] })
+    const entry = import.meta.resolve('net-snmp')
+    for (const base of bases) {
+      bundled.set(base, fileURLToPath(new URL(`lib/mibs/${base}.mib`, entry)))
+    }
+  }
   const target = inputs.pop()
   if (!target) fail('invalid-file', 'Missing MIB file.')
 
@@ -373,6 +405,8 @@ function read(): MIBModule {
     if (loaded) return loaded
 
     let input = supplied.get(name)
+    const base = bundled.get(name)
+    if (!input && base) input = prepare(base)
     if (!input && directory) {
       files ??= discover(directory)
       const path = files.get(name)

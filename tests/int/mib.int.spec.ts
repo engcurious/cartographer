@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { copyFile, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -46,6 +46,45 @@ it('allows large second arcs only for MIB definitions under root 2', () => {
 })
 
 describe('readMIB', () => {
+  it.each(['RFC1155-SMI', 'SNMPv2-SMI'])('reads the supplied %s root definitions', async (name) => {
+    const m = await readMIB(bundled(name))
+    expect(m.name).toBe(name)
+    expect(m.definitions.find((d) => d.name === 'enterprises')).toMatchObject({
+      kind: 'branch',
+      oid: '1.3.6.1.4.1',
+    })
+  })
+
+  it('uses an explicit base instead of merging the bundled revision', async () => {
+    const original = await readFile(bundled('SNMPv2-SMI'), 'utf8')
+    const changed = await fixture(original.replace('{ private 1 }', '{ private 9 }'), 'renamed.mib')
+    const m = await readMIB(Buffer.from(sample()), { dependencies: [changed] })
+    expect(m.definitions[1].oid).toBe('1.3.6.1.4.9.42.1')
+  })
+
+  it('recognizes early SMI table rows without inventing indexes', async () => {
+    const m = await readMIB(bundled('RFC1158-MIB'))
+    const defs = Object.fromEntries(m.definitions.map((d) => [d.name, d]))
+    expect(defs.ifTable.kind).toBe('table')
+    expect(defs.ifEntry.kind).toBe('entry')
+    expect(defs.ifEntry.indexes).toBeUndefined()
+    expect(defs.ifIndex).toMatchObject({ kind: 'column', oid: '1.3.6.1.2.1.2.2.1.1' })
+  })
+
+  it('accepts type-only and macro-only modules and resolves their imports', async () => {
+    const types = await readMIB(
+      Buffer.from('TYPES-MIB DEFINITIONS ::= BEGIN\nLevel ::= INTEGER (0..9)\nEND'),
+    )
+    expect(types.definitions).toMatchObject([{ name: 'Level', baseType: 'INTEGER' }])
+    const conformance = bundled('SNMPv2-CONF')
+    expect(await readMIB(conformance)).toMatchObject({ name: 'SNMPv2-CONF', definitions: [] })
+    const m = await readMIB(system, { dependencies: [bundled('SNMPv2-SMI'), conformance] })
+    expect(m.imports['SNMPv2-CONF']).toContain('MODULE-COMPLIANCE')
+    expect(m.definitions.find((d) => d.name === 'sysDescr')?.textualConvention).toBe(
+      'DisplayString',
+    )
+  })
+
   it('returns the requested system module and definition OIDs without instances', async () => {
     const m = await readMIB(system)
     expect(m).toMatchObject({
@@ -213,6 +252,10 @@ alarm TRAP-TYPE
   ::= 4
 END`)
     const m = await readMIB(file)
+    const explicit = await readMIB(file, {
+      dependencies: [bundled('RFC1155-SMI'), bundled('RFC1158-MIB')],
+    })
+    expect(explicit.definitions).toEqual(m.definitions)
     expect(m.definitions[1]).toMatchObject({
       access: 'read-only',
       status: 'mandatory',
@@ -230,6 +273,8 @@ END`)
   it.each([
     ['', 'invalid-file'],
     ['garbage', 'invalid-module'],
+    ['SNMPv2-CONF DEFINITIONS ::= BEGIN\nEND', 'invalid-module'],
+    ['BAD-MIB DEFINITIONS ::= BEGIN\nBAD MACRO ::= BEGIN\nEND\nEND', 'invalid-module'],
     [sample().replace('EXAMPLE-MIB', '123'), 'invalid-module'],
     [sample().slice(0, -3) + '-- END', 'invalid-module'],
     [sample().slice(0, -3) + 'broken OBJECT-TYPE\nEND', 'invalid-module'],

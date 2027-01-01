@@ -96,6 +96,35 @@ describe('MIB Library', () => {
     },
   )
 
+  it('validates standard uploads and replacements against the actual file contents', async () => {
+    using warn = vi.spyOn(payload.logger, 'warn')
+    const doc = await upload('root', await bundled('RFC1155-SMI'))
+    const record = {
+      collection: 'mibs',
+      id: doc.id,
+      user: admin.user,
+      overrideAccess: false,
+    } as const
+    for (const name of ['RFC1158-MIB', 'SNMPv2-SMI', 'SNMPv2-CONF']) {
+      const bytes = await bundled(name)
+      const updated = await payload.update({
+        ...record,
+        data: {},
+        file: file('renamed.mib', bytes),
+      })
+      expect(await readFile(join(directory, 'mibs', updated.filename!))).toEqual(bytes)
+    }
+    expect(warn).not.toHaveBeenCalled()
+    const invalid = Buffer.from('SNMPv2-CONF DEFINITIONS ::= BEGIN\nEND')
+    await expect(
+      payload.update({ ...record, data: {}, file: file('bad.mib', invalid) }),
+    ).rejects.toThrow(ValidationError)
+    const saved = await payload.findByID(record)
+    expect(await readFile(join(directory, 'mibs', saved.filename!))).toEqual(
+      await bundled('SNMPv2-CONF'),
+    )
+  })
+
   it('accepts metadata warnings and distinguishes them from incomplete validation', async () => {
     using warn = vi.spyOn(payload.logger, 'warn')
     const conventions = await upload('SNMPv2-TC', await bundled('SNMPv2-TC'))
