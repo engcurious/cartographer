@@ -3,6 +3,8 @@ import { lookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
 import snmp from 'net-snmp'
 
+import { validNumericOid } from './oids'
+
 const authProtocols = {
   MD5: snmp.AuthProtocols.md5,
   SHA: snmp.AuthProtocols.sha,
@@ -149,16 +151,7 @@ function validHost(host: string) {
 }
 
 export function validOid(oid: string) {
-  if (typeof oid !== 'string' || oid.length > 1407) return false
-  const arcs = oid.split('.')
-  // The installed BER codec only round-trips second arcs below 40, even under root 2.
-  return (
-    arcs.length >= 2 &&
-    arcs.length <= 128 &&
-    Number(arcs[0]) <= 2 &&
-    Number(arcs[1]) < 40 &&
-    arcs.every((arc) => /^(0|[1-9]\d{0,9})$/.test(arc) && Number(arc) <= 0xffffffff)
-  )
+  return validNumericOid(oid, 'ber')
 }
 
 function requestError(error: unknown) {

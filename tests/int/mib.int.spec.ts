@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { readMIB } from '@/mib/reader'
+import { validNumericOid } from '@/snmp/oids'
 
 const bundled = (name: string) => resolve('node_modules/net-snmp/lib/mibs', name + '.mib')
 const system = bundled('SNMPv2-MIB')
@@ -34,6 +35,15 @@ state OBJECT-TYPE
   DESCRIPTION "END and DEFINITIONS inside a string"
   ::= { example 1 }
 END`
+
+it('allows large second arcs only for MIB definitions under root 2', () => {
+  expect(validNumericOid('2.39.1', 'ber')).toBe(true)
+  expect(validNumericOid('2.40.1', 'mib')).toBe(true)
+  expect(validNumericOid('2.4294967295', 'mib')).toBe(true)
+  for (const oid of ['0.40', '1.40', '2.040', '2.4294967296', '3.1']) {
+    expect(validNumericOid(oid, 'mib')).toBe(false)
+  }
+})
 
 describe('readMIB', () => {
   it('returns the requested system module and definition OIDs without instances', async () => {
@@ -153,7 +163,7 @@ describe('readMIB', () => {
   })
 
   it('preserves IMPLIED on an entry index', async () => {
-    const file = await fixture(`LABEL-MIB DEFINITIONS ::= BEGIN
+    const labels = `LABEL-MIB DEFINITIONS ::= BEGIN
 IMPORTS enterprises, OBJECT-TYPE FROM SNMPv2-SMI;
 labelTable OBJECT-TYPE
   SYNTAX SEQUENCE OF LabelEntry
@@ -175,11 +185,13 @@ labelName OBJECT-TYPE
   STATUS current
   DESCRIPTION "Name"
   ::= { labelEntry 1 }
-END`)
-    const m = await readMIB(file)
+END`
+    const m = await readMIB(await fixture(labels))
     expect(m.definitions.find((d) => d.name === 'labelEntry')?.indexes).toEqual([
       { name: 'labelName', implied: true },
     ])
+    const withoutIndex = await fixture(labels.replace('INDEX { IMPLIED labelName }', ''))
+    await expect(readMIB(withoutIndex)).rejects.toMatchObject({ code: 'invalid-module' })
   })
 
   it('keeps SMIv1 permissions and trap numbers', async () => {

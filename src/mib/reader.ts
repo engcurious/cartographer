@@ -1,5 +1,5 @@
 import { fork } from 'node:child_process'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtempDisposable } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 
@@ -34,13 +34,11 @@ export async function readMIB(
   }
 
   const failed: MIBDiagnostic = { code: 'worker-failed', message: 'MIB reader could not complete.' }
-  const directory = await mkdtemp(join(tmpdir(), 'cartographer-mib-')).catch(() => {
-    throw failed
-  })
   try {
+    await using directory = await mkdtempDisposable(join(tmpdir(), 'cartographer-mib-'))
     return await new Promise<MIBModule>((resolve, reject) => {
       const child = fork(join(process.cwd(), 'src/mib/worker.ts'), files, {
-        cwd: directory,
+        cwd: directory.path,
         env: { NODE_ENV: 'production' },
         execArgv: ['--max-old-space-size=128'],
         stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
@@ -67,9 +65,5 @@ export async function readMIB(
     })
   } catch (error) {
     throw error instanceof Error ? failed : error
-  } finally {
-    await rm(directory, { recursive: true, force: true }).catch(() => {
-      throw failed
-    })
   }
 }

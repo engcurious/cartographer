@@ -218,6 +218,7 @@ describe('snmpGet', () => {
     { oids: ['1..2'] },
     { oids: ['3.1'] },
     { oids: ['1.40.1'] },
+    { oids: ['2.40.1'] },
     { oids: ['1.3.4294967296'] },
     { oids: [Array(129).fill('1').join('.')] },
   ])('rejects invalid input (#%#)', async (input) => {
