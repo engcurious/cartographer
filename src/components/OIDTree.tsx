@@ -59,17 +59,25 @@ export function OIDTree({ definitions, selected, onSelect }: Props) {
 
   function renderNodes(nodes: OIDNode[], depth = 0) {
     return (
-      <ul style={{ padding: 0 }}>
+      <ul style={{ padding: 0, width: '100%' }}>
         {nodes.map(({ oid, definitions, children }) => {
           const open = expanded.has(oid)
           return (
-            <li key={oid}>
+            <li
+              key={oid}
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                overflowWrap: 'anywhere',
+              }}
+            >
               <div
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: 'var(--spacer-4) 1fr',
-                  paddingInlineStart: `min(${depth * 1.25}rem, ${depth * 3}%, 35%)`,
-                  overflowWrap: 'anywhere',
+                  flex: '3 1 13rem',
+                  gridTemplateColumns: 'var(--spacer-4) minmax(0, 1fr)',
+                  paddingInlineStart: `min(${depth * 0.75}rem, ${depth * 3}%, 25%)`,
                 }}
               >
                 {children.length > 0 && (
@@ -89,7 +97,6 @@ export function OIDTree({ definitions, selected, onSelect }: Props) {
                     display: 'flex',
                     flexWrap: 'wrap',
                     alignItems: 'center',
-                    justifyContent: 'space-between',
                   }}
                 >
                   {definitions.map((definition) => (
@@ -111,16 +118,17 @@ export function OIDTree({ definitions, selected, onSelect }: Props) {
                       <span style={{ whiteSpace: 'normal' }}>{definition.name}</span>
                     </Button>
                   ))}
-                  <code
-                    style={{
-                      color: 'var(--color-text-secondary)',
-                      paddingInline: 'var(--spacer-2)',
-                    }}
-                  >
-                    {oid}
-                  </code>
                 </div>
               </div>
+              <code
+                style={{
+                  flex: '1 1 14rem',
+                  color: 'var(--color-text-secondary)',
+                  paddingInline: 'var(--spacer-2)',
+                }}
+              >
+                {oid}
+              </code>
               {open && children.length > 0 && renderNodes(children, depth + 1)}
             </li>
           )

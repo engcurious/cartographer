@@ -53,6 +53,12 @@ const panelStyle = {
   borderRadius: 'var(--radius-medium)',
 }
 
+// DialogModal has no style prop. Keep its large preset and native max-width on narrow screens.
+function sizeBrowserDialog(element: HTMLDivElement | null) {
+  const dialog = element?.closest<HTMLElement>('.dialog')
+  if (dialog) dialog.style.width = 'max(var(--dialog-width), 90vw)'
+}
+
 export function MIBBrowser({ id, filename, slug }: FileInfo & { slug: string }) {
   const [result, setResult] = useState<Result>()
   const [selected, setSelected] = useState<MIBDefinition>()
@@ -91,7 +97,7 @@ export function MIBBrowser({ id, filename, slug }: FileInfo & { slug: string }) 
         )}
       </DialogHeader>
       <DialogBody>
-        <div role="status" style={{ overflowWrap: 'anywhere' }}>
+        <div ref={sizeBrowserDialog} role="status" style={{ overflowWrap: 'anywhere' }}>
           {loaded && <strong>{loaded.module.name}</strong>}
           <p>{loaded?.filename ?? filename}</p>
           {!result && <Spinner loadingText="Loading MIB…" />}
