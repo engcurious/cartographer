@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -269,5 +269,105 @@ END`)
     } finally {
       vi.unstubAllEnvs()
     }
+  })
+})
+
+describe('MIB Library dependencies', () => {
+  const branch = (name: string, parent: string, arc = 1) => `${name}-MIB DEFINITIONS ::= BEGIN
+IMPORTS ${parent.toLowerCase()} FROM ${parent}-MIB;
+${name.toLowerCase()} OBJECT IDENTIFIER ::= { ${parent.toLowerCase()} ${arc} }
+END`
+  const root = sample().replace('EXAMPLE-MIB', 'ROOT-MIB').replaceAll('example', 'root')
+  const target = Buffer.from(branch('TARGET', 'LEFT'))
+  const library = () => mkdtemp(join(dir, 'library-'))
+
+  it('skips discovery for standalone modules and bundled imports', async () => {
+    const libraryDir = await library()
+    await writeFile(join(libraryDir, 'wrong'), 'SNMPv2-SMI DEFINITIONS ::= BEGIN')
+    const standalone = Buffer.from(
+      'TEST-MIB DEFINITIONS ::= BEGIN\nitem OBJECT IDENTIFIER ::= { iso 3 }\nEND',
+    )
+    expect((await readMIB(standalone, { libraryDir })).definitions[0].oid).toBe('1.3')
+    expect((await readMIB(system, { libraryDir })).name).toBe('SNMPv2-MIB')
+  })
+
+  it('resolves IF-MIB by declaration and discovers changes on each read', async () => {
+    const libraryDir = await library()
+    const path = join(libraryDir, 'renamed-v2.13.txt')
+    await symlink(iana, join(libraryDir, 'outside'))
+    await expect(readMIB(interfaces, { libraryDir })).rejects.toMatchObject({
+      code: 'missing-dependency',
+    })
+    await copyFile(iana, path)
+    const result = await readMIB(interfaces, { libraryDir })
+    expect(result.definitions.find((d) => d.name === 'ifType')?.enumeration?.['6']).toBe(
+      'ethernetCsmacd',
+    )
+    await copyFile(iana, join(libraryDir, 'second'))
+    await expect(readMIB(interfaces, { libraryDir })).rejects.toMatchObject({
+      code: 'conflict',
+      message: expect.stringContaining('IANAifType-MIB'),
+    })
+    expect((await readMIB(interfaces, { libraryDir, dependencies: [iana] })).name).toBe('IF-MIB')
+  })
+
+  it('loads nested imports in order, reusing a shared module and ignoring unrelated files', async () => {
+    const libraryDir = await library()
+    await writeFile(join(libraryDir, 'left'), branch('LEFT', 'ROOT'))
+    await writeFile(join(libraryDir, 'right'), branch('RIGHT', 'ROOT', 2))
+    await writeFile(join(libraryDir, 'base'), '-- ROOT header'.padEnd(9000) + '\n' + root)
+    const diamond = Buffer.from(
+      target.toString().replace('LEFT-MIB;', 'LEFT-MIB\nright FROM RIGHT-MIB;'),
+    )
+    const unrelated = sample().padEnd(512 * 1024)
+    for (let i = 0; i < 17; i++) await writeFile(join(libraryDir, String(i)), unrelated)
+    const result = await readMIB(diamond, { libraryDir })
+    expect(result.definitions[0].oid).toBe('1.3.6.1.4.1.42.1.1')
+    expect(result.imports['RIGHT-MIB']).toEqual(['right'])
+  })
+
+  it('distinguishes nested missing, circular and malformed dependencies', async () => {
+    const libraryDir = await library()
+    await writeFile(join(libraryDir, 'left'), branch('LEFT', 'ROOT'))
+    await expect(readMIB(target, { libraryDir })).rejects.toMatchObject({
+      code: 'missing-dependency',
+      message: expect.stringContaining('LEFT-MIB: ROOT-MIB'),
+    })
+    const path = join(libraryDir, 'unrelated-name')
+    await writeFile(path, branch('ROOT', 'TARGET'))
+    await expect(readMIB(target, { libraryDir })).rejects.toMatchObject({
+      code: 'conflict',
+      message: expect.stringContaining('TARGET-MIB -> LEFT-MIB -> ROOT-MIB -> TARGET-MIB'),
+    })
+    await writeFile(path, root.slice(0, -3))
+    await expect(readMIB(target, { libraryDir })).rejects.toMatchObject({
+      code: 'invalid-module',
+      message: expect.stringContaining('ROOT-MIB'),
+    })
+    await expect(readMIB(target, { libraryDir: '../untrusted' })).rejects.toMatchObject({
+      code: 'invalid-file',
+    })
+  })
+
+  it('enforces per-file, combined and dependency count limits on the selected modules', async () => {
+    const libraryDir = await library()
+    const input = Buffer.from(branch('TARGET', 'MOD1'))
+    const mod = (i: number) => branch('MOD' + i, 'MOD' + (i + 1))
+    const path = (i: number) => join(libraryDir, String(i))
+    for (let i = 1; i <= 17; i++) await writeFile(path(i), mod(i))
+    await expect(readMIB(input, { libraryDir })).rejects.toMatchObject({
+      code: 'limit',
+      message: expect.stringContaining('MOD17-MIB'),
+    })
+    await writeFile(path(1), mod(1).padEnd(2097153))
+    await expect(readMIB(input, { libraryDir })).rejects.toMatchObject({
+      code: 'limit',
+      message: expect.stringContaining('size'),
+    })
+    for (let i = 1; i <= 4; i++) await writeFile(path(i), mod(i).padEnd(2097152))
+    await expect(readMIB(input, { libraryDir })).rejects.toMatchObject({
+      code: 'limit',
+      message: expect.stringContaining('size'),
+    })
   })
 })

@@ -3,19 +3,25 @@ import { mkdtempDisposable, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 
-import type { MIBDiagnostic, MIBModule } from './types'
+import { MAX_MIB_DEPENDENCIES, type MIBDiagnostic, type MIBModule } from './types'
 
-type ReadOptions = { dependencies?: readonly string[]; timeoutMs?: number }
+type ReadOptions = {
+  dependencies?: readonly string[]
+  libraryDir?: string
+  excludeFilename?: string
+  timeoutMs?: number
+}
 
 /** Pass uploaded bytes or absolute paths selected by trusted server code, never client-supplied paths.
- * Dependencies must be in load order. Failures reject with a serializable MIBDiagnostic.
+ * Explicit dependencies take precedence over files in the trusted library directory.
+ * Failures reject with a serializable MIBDiagnostic.
  */
 export async function readMIB(
   input: string | Buffer,
-  { dependencies = [], timeoutMs = 5000 }: ReadOptions = {},
+  { dependencies = [], libraryDir, excludeFilename, timeoutMs = 5000 }: ReadOptions = {},
 ): Promise<MIBModule> {
   if (
-    dependencies.length > 16 ||
+    dependencies.length > MAX_MIB_DEPENDENCIES ||
     !Number.isInteger(timeoutMs) ||
     timeoutMs < 1 ||
     timeoutMs > 10000
@@ -27,7 +33,8 @@ export async function readMIB(
   }
   const files = [...dependencies]
   if (typeof input === 'string') files.push(input)
-  if (files.some((file) => !isAbsolute(file) || file.includes('\0') || /^[/\\]{2}/.test(file))) {
+  const paths = libraryDir === undefined ? files : [...files, libraryDir]
+  if (paths.some((file) => !isAbsolute(file) || file.includes('\0') || /^[/\\]{2}/.test(file))) {
     throw {
       code: 'invalid-file',
       message: 'Expected local absolute MIB paths.',
@@ -48,7 +55,11 @@ export async function readMIB(
         files,
         {
           cwd: directory.path,
-          env: { NODE_ENV: 'production' },
+          env: {
+            NODE_ENV: 'production',
+            MIB_LIBRARY_DIR: libraryDir,
+            MIB_EXCLUDE_FILENAME: excludeFilename,
+          },
           execArgv: ['--max-old-space-size=128'],
           stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
         },

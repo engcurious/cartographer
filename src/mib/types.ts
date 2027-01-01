@@ -1,3 +1,4 @@
+export const MAX_MIB_DEPENDENCIES = 16
 export const MAX_MIB_BYTES = 2 * 1024 * 1024
 
 export type MIBDiagnostic = {

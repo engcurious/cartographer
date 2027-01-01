@@ -1,10 +1,26 @@
 // Executed once by Node with native TypeScript stripping. Keep runtime imports independent of Next.
-import { readFileSync, statSync, writeFileSync } from 'node:fs'
-import { isAbsolute } from 'node:path'
+import {
+  closeSync,
+  constants,
+  existsSync,
+  openSync,
+  opendirSync,
+  readFileSync,
+  readSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
+import { isAbsolute, join } from 'node:path'
 import snmp from 'net-snmp'
 
 import { validNumericOid } from '../snmp/oids.ts'
-import { MAX_MIB_BYTES, type MIBDefinition, type MIBDiagnostic, type MIBModule } from './types.ts'
+import {
+  MAX_MIB_BYTES,
+  MAX_MIB_DEPENDENCIES,
+  type MIBDefinition,
+  type MIBDiagnostic,
+  type MIBModule,
+} from './types.ts'
 
 // @types/net-snmp leaves the store untyped. Only describe fields consumed here.
 type Raw = {
@@ -43,6 +59,44 @@ function fail(code: MIBDiagnostic['code'], message: string): never {
 
 const identifier = /^[A-Za-z][A-Za-z0-9-]{0,127}$/
 
+function declaration(source: string) {
+  const text = source.replace(/--[^\r\n]*|"[^"]*"/g, ' ').trim()
+  const name = /^(\S+)\s+DEFINITIONS\s*::=\s*BEGIN\b/.exec(text)?.[1]
+  return { name, text }
+}
+
+// Scan only on the first unresolved import. Never derive a path from a module name.
+function discover(directory: string) {
+  const files = new Map<string, string | null>()
+  if (!existsSync(directory)) return files
+  using entries = opendirSync(directory)
+  const buffer = Buffer.alloc(MAX_MIB_BYTES)
+  let remaining = 128 * 1024 * 1024
+  let count = 0
+  for (let entry = entries.readSync(); entry; entry = entries.readSync()) {
+    if (++count > 1024) fail('limit', 'Too many MIB Library entries.')
+    if (!entry.isFile() || entry.name === process.env.MIB_EXCLUDE_FILENAME) continue
+    const path = join(directory, entry.name)
+    const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW)
+    try {
+      // Most declarations fit in the first block. Allow long vendor comment headers.
+      let size = 0
+      for (const end of [8192, MAX_MIB_BYTES]) {
+        const bytes = readSync(fd, buffer, size, end - size, null)
+        remaining -= bytes
+        if (remaining < 0) fail('limit', 'MIB Library discovery exceeds the size limit.')
+        size += bytes
+        const { name } = declaration(buffer.toString('utf8', 0, size))
+        if (name && identifier.test(name)) files.set(name, files.has(name) ? null : path)
+        if (name || size < end) break
+      }
+    } finally {
+      closeSync(fd)
+    }
+  }
+  return files
+}
+
 // Check the envelope only. ModuleStore remains responsible for the SMI grammar.
 let remaining = 8 * 1024 * 1024
 function prepare(path: string, index: number) {
@@ -52,14 +106,13 @@ function prepare(path: string, index: number) {
   if (stat.size > MAX_MIB_BYTES || remaining < 0) fail('limit', 'MIB input exceeds the size limit.')
 
   const source = readFileSync(path, 'utf8')
-  const text = source.replace(/--[^\r\n]*|"[^"]*"/g, ' ').trim()
-  const name = /^(\S+)\s+DEFINITIONS\s*::=\s*BEGIN\b/.exec(text)?.[1]
+  const { name, text } = declaration(source)
   if (!name || !identifier.test(name) || !/^[A-Z]/.test(name) || name.endsWith('-')) {
     fail('invalid-module', 'Missing or invalid MIB module header.')
   }
-  if (/::=\s*\{[^}]*$/.test(text)) fail('invalid-oid', 'Incomplete OID assignment.')
+  if (/::=\s*\{[^}]*$/.test(text)) fail('invalid-oid', `Incomplete OID assignment in ${name}.`)
   if (text.match(/\bDEFINITIONS\b/g)?.length !== 1) {
-    fail('invalid-module', 'Expected one module per file.')
+    fail('invalid-module', `Expected one module in ${name}.`)
   }
   const importText = /\bIMPORTS\b([^;]*);/.exec(text)?.[1]
   if (
@@ -70,7 +123,7 @@ function prepare(path: string, index: number) {
     text.match(/\(/g)?.length !== text.match(/\)/g)?.length ||
     (importText === undefined && /\bIMPORTS\b/.test(text))
   ) {
-    fail('invalid-module', 'Incomplete MIB module or missing END.')
+    fail('invalid-module', `Incomplete MIB module or missing END in ${name}.`)
   }
 
   // ModuleStore keys input buffers by basename. Give each checked snapshot its own name.
@@ -79,12 +132,16 @@ function prepare(path: string, index: number) {
   return { name, file, text, importText: importText ?? '' }
 }
 
-function load(store: Store, { name, file, text, importText }: ReturnType<typeof prepare>) {
+function load(
+  store: Store,
+  { name, file, text, importText }: ReturnType<typeof prepare>,
+  resolve: (name: string) => ModuleData | undefined,
+) {
   // Missing imports can throw an opaque TypeError before getModule is available.
   const dependencies = new Map<string, ModuleData>()
   for (const [, dependency] of importText.matchAll(/\bFROM\s+([\w-]+)/g)) {
     if (!identifier.test(dependency)) fail('invalid-module', `Invalid import in ${name}.`)
-    const imported = store.getModule(dependency)
+    const imported = resolve(dependency)
     if (!imported) {
       fail('missing-dependency', `Missing dependency for ${name}: ${dependency.slice(0, 128)}.`)
     }
@@ -92,7 +149,11 @@ function load(store: Store, { name, file, text, importText }: ReturnType<typeof 
     dependencies.set(dependency, imported)
   }
   if (importText.trim() && !dependencies.size) fail('invalid-module', `Invalid imports in ${name}.`)
-  store.loadFromFile(file)
+  try {
+    store.loadFromFile(file)
+  } catch {
+    fail('invalid-file', `Unable to parse ${name}.`)
+  }
   const data = store.getModule(name)
   if (!data) fail('invalid-module', `Cannot read module ${name}.`)
   const imports = data.IMPORTS ?? {}
@@ -129,13 +190,13 @@ function load(store: Store, { name, file, text, importText }: ReturnType<typeof 
     if (!identifier.test(raw.ObjectName)) fail('invalid-module', `Invalid symbol in ${name}.`)
     if (raw.OID !== undefined || raw['OBJECT IDENTIFIER'] || raw.MACRO === 'OBJECT-TYPE') {
       if (!raw.OID || !validNumericOid(raw.OID, 'mib'))
-        fail('invalid-oid', `Invalid or unresolved OID for ${raw.ObjectName}.`)
+        fail('invalid-oid', `Invalid or unresolved OID for ${name}.${raw.ObjectName}.`)
     }
     if (
       raw.MACRO === 'OBJECT-TYPE' &&
       (!raw.SYNTAX || !raw.STATUS || !(raw.ACCESS || raw['MAX-ACCESS']))
     ) {
-      fail('invalid-module', `Incomplete OBJECT-TYPE for ${raw.ObjectName}.`)
+      fail('invalid-module', `Incomplete OBJECT-TYPE for ${name}.${raw.ObjectName}.`)
     }
   }
   const lookup = (key: string) => (Object.hasOwn(data, key) ? data[key] : importedSymbols.get(key))
@@ -222,7 +283,7 @@ function normalize({ name, text, entries, imports, lookup }: ReturnType<typeof l
   function classify(raw: Raw, parentOid?: string): MIBDefinition['kind'] {
     const { OID, MACRO } = raw
     if (OID && parentOid && tables.has(parentOid) && !rows.has(OID)) {
-      fail('invalid-module', `Missing INDEX or AUGMENTS on ${raw.ObjectName}.`)
+      fail('invalid-module', `Missing INDEX or AUGMENTS on ${name}.${raw.ObjectName}.`)
     }
     if (MACRO === undefined && OID) return 'branch'
     if (MACRO === 'MODULE-IDENTITY') return 'moduleIdentity'
@@ -290,17 +351,47 @@ function normalize({ name, text, entries, imports, lookup }: ReturnType<typeof l
 
 function read(): MIBModule {
   const inputs = process.argv.slice(2).map(prepare)
-  const names = new Set(inputs.map((input) => input.name))
-  if (names.size !== inputs.length) fail('conflict', 'Supply only one file per MIB module.')
+  const supplied = new Map(inputs.map((input) => [input.name, input]))
+  if (supplied.size !== inputs.length) fail('conflict', 'Supply only one file per MIB module.')
   let store: Store = snmp.createModuleStore()
   const bases = store.getModuleNames(true)
   // Reusing a preloaded module name merges revisions and leaves stale translations.
-  const baseModules = bases.filter((base) => !names.has(base))
+  const baseModules = bases.filter((base) => !supplied.has(base))
   if (baseModules.length !== bases.length) store = snmp.createModuleStore({ baseModules })
   const target = inputs.pop()
   if (!target) fail('invalid-file', 'Missing MIB file.')
-  for (const dependency of inputs) load(store, dependency)
-  const result = normalize(load(store, target))
+
+  const directory = process.env.MIB_LIBRARY_DIR
+  const visiting = new Set([target.name])
+  let files: ReturnType<typeof discover> | undefined
+  let count = inputs.length
+
+  function resolve(name: string): ModuleData | undefined {
+    if (visiting.has(name))
+      fail('conflict', `Circular MIB dependency: ${[...visiting, name].join(' -> ')}.`)
+    const loaded = store.getModule(name)
+    if (loaded) return loaded
+
+    let input = supplied.get(name)
+    if (!input && directory) {
+      files ??= discover(directory)
+      const path = files.get(name)
+      if (path === null) fail('conflict', `Multiple files declare ${name}.`)
+      if (!path) return
+      if (++count > MAX_MIB_DEPENDENCIES) fail('limit', `Too many MIB dependencies at ${name}.`)
+      input = prepare(path, count)
+      if (input.name !== name) fail('conflict', `Module ${name} changed during validation.`)
+    }
+    if (!input) return
+
+    visiting.add(name)
+    load(store, input, resolve)
+    visiting.delete(name)
+    return store.getModule(name)
+  }
+
+  for (const dependency of inputs) resolve(dependency.name)
+  const result = normalize(load(store, target, resolve))
   // Bound the amount of JSON that the parent must deserialize on its event loop.
   if (Buffer.byteLength(JSON.stringify(result)) > 8 * 1024 * 1024)
     fail('limit', 'MIB output exceeds the size limit.')

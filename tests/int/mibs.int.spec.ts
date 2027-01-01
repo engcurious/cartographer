@@ -108,6 +108,36 @@ describe('MIB Library', () => {
     expect(await readFile(join(directory, 'mibs', doc.filename!))).toEqual(interfaces)
   })
 
+  it('uses later uploads on the next read and excludes the old file during replacement', async () => {
+    using warn = vi.spyOn(payload.logger, 'warn')
+    const interfaces = await bundled('IF-MIB')
+    const first = await upload('dependent.my', interfaces)
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('IANAifType-MIB'))
+    warn.mockClear()
+    const dependency = await upload('renamed.txt', await bundled('IANAifType-MIB'))
+    const options = {
+      collection: 'mibs',
+      user: admin.user,
+      overrideAccess: false,
+      depth: 0,
+    } as const
+    expect(await payload.findByID({ ...options, id: first.id })).toEqual(first)
+    const resolved = await reader.readMIB(join(directory, 'mibs', first.filename!), {
+      libraryDir: join(directory, 'mibs'),
+    })
+    expect(resolved.name).toBe('IF-MIB')
+    await upload('resolved.my', interfaces)
+    expect(warn).not.toHaveBeenCalled()
+
+    await payload.update({
+      ...options,
+      id: dependency.id,
+      data: {},
+      file: file('replacement.mib', interfaces),
+    })
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('IANAifType-MIB'))
+  })
+
   it('rejects timeouts and unexpected failures without leaking details or leaving files', async () => {
     const original = reader.readMIB
     using parse = vi.spyOn(reader, 'readMIB')
