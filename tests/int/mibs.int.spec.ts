@@ -3,9 +3,11 @@ import { randomUUID } from 'node:crypto'
 import { mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import snmp from 'net-snmp'
 import { getPayload, handleEndpoints, type Payload, ValidationError } from 'payload'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
+import { deviceOptionsURL } from '@/components/DeviceSelector'
 import * as reader from '@/mib/reader'
 
 const key = 'mibs-test'
@@ -88,6 +90,61 @@ function download(url: string, token?: string) {
     }),
   })
 }
+
+it('lists only eligible devices for the administrator without loading credentials or contacting devices', async () => {
+  const unexpected = (): never => {
+    throw new Error('Unexpected SNMP request')
+  }
+  using session = vi.spyOn(snmp, 'createSession').mockImplementation(unexpected)
+  using v3 = vi.spyOn(snmp, 'createV3Session').mockImplementation(unexpected)
+  const profile = await payload.create({
+    collection: 'snmp-credentials',
+    user: admin.user,
+    overrideAccess: false,
+    data: { name: 'Test', version: 'v2c', community: 'fixture-only' },
+  })
+  // Seed without an acting administrator so the device save hook doesn't poll the hosts.
+  for (let i = 34; i > 0; i--) {
+    await payload.create({
+      collection: 'devices',
+      overrideAccess: true,
+      data: {
+        name: 'Switch-' + String(i === 11 ? 10 : i).padStart(2, '0'),
+        host: i === 1 ? 'edge.Example.test' : '192.0.2.' + i,
+        monitoringEnabled: i % 2 === 0,
+        snmpCredential: i <= 31 ? profile.id : null,
+      },
+    })
+  }
+  using decrypt = vi.spyOn(payload, 'decrypt')
+  const query = async (term = '', page = 1) => {
+    const response = await download(deviceOptionsURL(term, page), admin.token)
+    expect(response.status).toBe(200)
+    return response.json()
+  }
+  const first = await query()
+  expect(first).toMatchObject({ totalDocs: 31, limit: 10, nextPage: 2 })
+  expect(first.docs).toHaveLength(10)
+  expect(first.docs[0]).toEqual({
+    id: expect.any(String),
+    name: 'Switch-01',
+    host: 'edge.Example.test',
+  })
+  // Equal names straddle the page boundary and must be ordered by ID.
+  const second = await query('', 2)
+  expect(second.docs[0].name).toBe('Switch-10')
+  expect(first.docs[9].id < second.docs[0].id).toBe(true)
+  expect(await query('', 4)).toMatchObject({ nextPage: null, docs: [{ name: 'Switch-31' }] })
+  expect((await query('ITCH-3')).totalDocs).toBe(2)
+  expect((await query('eXAMple')).docs).toEqual([first.docs[0]])
+  expect((await query('192.0.2.25')).docs[0].name).toBe('Switch-25')
+  expect((await query('192.0.2.33')).totalDocs).toBe(0)
+  expect((await download(deviceOptionsURL('', 1), regular.token)).status).toBe(400)
+  expect((await download(deviceOptionsURL('', 1))).status).toBe(403)
+  expect(decrypt).not.toHaveBeenCalled()
+  expect(session).not.toHaveBeenCalled()
+  expect(v3).not.toHaveBeenCalled()
+})
 
 describe('MIB Library', () => {
   it('browses the stored file on demand without changing the document or bytes', async () => {

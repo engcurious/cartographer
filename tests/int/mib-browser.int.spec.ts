@@ -3,6 +3,7 @@ import { act, createElement, StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import { DeviceSelector, deviceOptionsURL } from '@/components/DeviceSelector'
 import { MIBBrowserCell } from '@/components/MIBBrowser'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -39,6 +40,14 @@ it('loads only the open browser and discards closed or superseded requests', asy
     },
   }
   request.mockResolvedValueOnce(Response.json(tree))
+  const devices = {
+    docs: [
+      { id: 'one', name: 'First', host: '192.0.2.1' },
+      { id: 'two', name: 'Second', host: 'example.test' },
+    ],
+    nextPage: null,
+  }
+  for (let i = 0; i < 3; i++) request.mockResolvedValueOnce(Response.json(devices))
   request.mockResolvedValueOnce(Response.json(tree))
   request.mockResolvedValueOnce(Response.json({ error: 'MIB file not found.' }, { status: 404 }))
 
@@ -101,6 +110,23 @@ it('loads only the open browser and discards closed or superseded requests', asy
     expect(dialog()?.textContent).not.toContain('typeOnly')
     expect(treePanel().querySelectorAll('code')).toHaveLength(3)
     expect(details()).toBe(prompt)
+    expect(request).toHaveBeenCalledTimes(3)
+    const choose = async (index: number) => {
+      const input = dialog()!.querySelector('[role=combobox]')!
+      await act(async () => {
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+      })
+      const options = dialog()!.querySelectorAll<HTMLElement>('[role=option]')
+      await act(async () => options[index].click())
+    }
+    await choose(0)
+    expect(dialog()?.textContent).toContain('First (192.0.2.1)')
+    await choose(1)
+    expect(dialog()?.textContent).toContain('Second (example.test)')
+    await act(async () => dialog()!.querySelector<HTMLButtonElement>('.clear-indicator')!.click())
+    expect(dialog()?.textContent).toContain('Select a device')
+    await choose(0)
+    expect(request).toHaveBeenCalledTimes(6)
     const [left, right] = dialog()!.querySelectorAll<HTMLButtonElement>(
       'button[aria-expanded=false]',
     )
@@ -145,17 +171,19 @@ it('loads only the open browser and discards closed or superseded requests', asy
     expect(treePanel().querySelector('[aria-pressed=true]')?.textContent).toBe('rightLeaf')
     expect(details()).toContain('1.3.2.1')
     search('leftLeaf')
-    expect(request).toHaveBeenCalledTimes(3)
+    expect(request).toHaveBeenCalledTimes(6)
+    expect(dialog()?.textContent).toContain('First (192.0.2.1)')
     await close()
 
     await act(async () => first.click())
+    expect(dialog()?.textContent).toContain('Select a device')
     expect(treePanel().querySelector('input')?.value).toBe('')
     expect(treePanel().querySelectorAll('code')).toHaveLength(3)
     expect(details()).toBe(prompt)
     await close()
 
     await act(async () => second.click())
-    expect(request).toHaveBeenCalledTimes(5)
+    expect(request).toHaveBeenCalledTimes(8)
     expect(dialog()?.textContent).toContain('MIB file not found.')
     expect(dialog()?.textContent).not.toContain('SECOND-MIB')
     await close()
@@ -163,4 +191,95 @@ it('loads only the open browser and discards closed or superseded requests', asy
     act(() => root.unmount())
     container.remove()
   }
+})
+
+it('pages device choices, debounces searches and ignores late or failed requests', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('CSS', { escape: String })
+  const request = vi.fn<typeof fetch>()
+  vi.stubGlobal('fetch', request)
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createRoot(container)
+  const device = (id: string) => ({ id, name: 'Switch-' + id, host: '192.0.2.' + id })
+  const page = (ids: string[], nextPage: number | null = null) =>
+    Response.json({ docs: ids.map(device), nextPage })
+  const onChange = vi.fn()
+  const choices = () =>
+    Array.from(document.querySelectorAll('[role=option]'), (option) => option.textContent)
+  const scroll = () =>
+    act(async () => {
+      document.querySelector('[role=listbox]')!.dispatchEvent(new Event('scroll'))
+    })
+
+  try {
+    vi.useFakeTimers()
+    await act(async () => root.render(createElement(DeviceSelector, { onChange })))
+    const input = container.querySelector<HTMLInputElement>('[role=combobox]')!
+    const type = (term: string) =>
+      act(async () => {
+        input.setRangeText(term, 0, input.value.length)
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+    const wait = (ms = 300) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ms)
+      })
+    expect(request).not.toHaveBeenCalled()
+    request.mockResolvedValueOnce(page(['1', '2'], 2))
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+    })
+    expect(choices()).toEqual(['Switch-1 (192.0.2.1)', 'Switch-2 (192.0.2.2)'])
+    request.mockResolvedValueOnce(page(['2', '3']))
+    await scroll()
+    expect(request.mock.calls[1][0]).toContain('page=2')
+    expect(choices()).toHaveLength(3)
+    await scroll()
+    expect(request).toHaveBeenCalledTimes(2)
+
+    let finish!: (response: Response) => void
+    request.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+    )
+    await type('s')
+    await wait(200)
+    await type('  switch  ')
+    await wait(299)
+    expect(request).toHaveBeenCalledTimes(2)
+    await wait(1)
+    expect(request.mock.calls[2][0]).toBe(deviceOptionsURL('switch', 1))
+    request.mockResolvedValueOnce(page(['9']))
+    await type('9')
+    expect(request.mock.calls[2][1]?.signal?.aborted).toBe(true)
+    await wait()
+    await act(async () => finish(page(['1'])))
+    expect(choices()).toEqual(['Switch-9 (192.0.2.9)'])
+
+    request.mockResolvedValueOnce(new Response('private error', { status: 500 }))
+    await type('fail')
+    await wait()
+    await wait(250) // Payload delays loading indicator changes.
+    expect(document.body.textContent).toContain('Unable to load devices.')
+    expect(document.body.textContent).not.toContain('private error')
+    request.mockResolvedValueOnce(page([]))
+    await type('missing')
+    await wait()
+    await wait(250) // Payload delays loading indicator changes.
+    expect(document.body.textContent).toContain('No matching devices.')
+    request.mockResolvedValueOnce(page(['1']))
+    await type('')
+    expect(request.mock.calls.at(-1)?.[0]).toBe(deviceOptionsURL('', 1))
+    expect(choices()).toHaveLength(1)
+    request.mockReturnValueOnce(new Promise(() => {}))
+    await type('pending')
+    await wait()
+  } finally {
+    act(() => root.unmount())
+    container.remove()
+    vi.useRealTimers()
+  }
+  expect(request.mock.calls.at(-1)?.[1]?.signal?.aborted).toBe(true)
 })

@@ -14,6 +14,7 @@ import { useEffect, useState } from 'react'
 
 import type { MIBDefinition, MIBModule } from '../mib/types'
 import type { Mib } from '../payload-types'
+import { DeviceSelector, type DeviceOption } from './DeviceSelector'
 import { OIDDetails } from './OIDDetails'
 import { OIDTree } from './OIDTree'
 
@@ -61,6 +62,7 @@ function sizeBrowserDialog(element: HTMLDivElement | null) {
 
 export function MIBBrowser({ id, filename, slug }: FileInfo & { slug: string }) {
   const [result, setResult] = useState<Result>()
+  const [device, setDevice] = useState<DeviceOption>()
   const [selected, setSelected] = useState<MIBDefinition>()
 
   useEffect(() => {
@@ -97,11 +99,22 @@ export function MIBBrowser({ id, filename, slug }: FileInfo & { slug: string }) 
         )}
       </DialogHeader>
       <DialogBody>
-        <div ref={sizeBrowserDialog} role="status" style={{ overflowWrap: 'anywhere' }}>
-          {loaded && <strong>{loaded.module.name}</strong>}
-          <p>{loaded?.filename ?? filename}</p>
-          {!result && <Spinner loadingText="Loading MIB…" />}
-          {result && 'error' in result && <Banner type="danger">{result.error}</Banner>}
+        <div
+          ref={sizeBrowserDialog}
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            gap: 'var(--spacer-2)',
+          }}
+        >
+          <div role="status" style={{ flex: '1 1 18rem', overflowWrap: 'anywhere' }}>
+            {loaded && <strong>{loaded.module.name}</strong>}
+            <p>{loaded?.filename ?? filename}</p>
+            {!result && <Spinner loadingText="Loading MIB…" />}
+            {result && 'error' in result && <Banner type="danger">{result.error}</Banner>}
+          </div>
+          {loaded && <DeviceSelector value={device} onChange={setDevice} />}
         </div>
         {loaded && (
           <div
