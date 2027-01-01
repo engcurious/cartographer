@@ -3,6 +3,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it } from 'vitest'
 
 import { OIDDetails } from '@/components/OIDDetails'
+import { OIDResults } from '@/components/OIDResults'
+import type { QueryResult } from '@/snmp/query'
 import type { MIBDefinition } from '@/mib/types'
 
 const branch: MIBDefinition = { name: 'example', module: 'EXAMPLE-MIB', kind: 'branch', oid: '1.3' }
@@ -90,4 +92,87 @@ it('renders all declared metadata, preserving zeros, line breaks and literal ven
   })
   expect(container.querySelector('code')?.textContent).toBe(oid)
   expect(container.querySelector('img')).toBeNull()
+})
+
+function renderResults(definition: MIBDefinition, result: QueryResult) {
+  const container = document.createElement('div')
+  container.innerHTML = renderToStaticMarkup(createElement(OIDResults, { definition, result }))
+  return container
+}
+
+it.each([
+  [0, 'off (0)'],
+  [1, 'normal (1)'],
+  [-1, 'unknown (-1)'],
+  [99, '99'],
+  ['', '""'],
+  ['<img src=x> & text', '<img src=x> & text'],
+  [null, 'Unavailable'],
+] as const)('displays a scalar instance and its literal value (%s)', (value, expected) => {
+  const definition: MIBDefinition = {
+    ...branch,
+    kind: 'scalar',
+    enumeration: { 0: 'off', 1: 'normal', '-1': 'unknown' },
+    description: 'Delay in milliseconds',
+  }
+  const container = renderResults(definition, {
+    success: true,
+    operation: 'get',
+    elapsedMs: 2,
+    truncated: false,
+    results: [{ oid: '1.3.0', type: typeof value === 'string' ? 'OctetString' : 'Integer', value }],
+  })
+  expect(container.querySelector('strong')?.textContent).toBe(expected)
+  expect(container.textContent).toContain('example.0')
+  expect(container.querySelector('code')?.textContent).toBe('1.3.0')
+  expect(container.querySelector('img')).toBeNull()
+})
+
+it('keeps the complete WALK index, instance OID, ordering and explicit units', () => {
+  const table = renderResults(
+    { ...branch, kind: 'column', units: 'seconds', enumeration: { 0: 'immediate' } },
+    {
+      success: true,
+      operation: 'walk',
+      elapsedMs: 3,
+      truncated: false,
+      results: [
+        { oid: '1.3.2.0.12', type: 'Integer', value: 0 },
+        { oid: '1.3.10.1.7', type: 'Integer', value: -3 },
+        { oid: '1.3.11.0.0', type: 'NoSuchInstance', value: null, error: 'NoSuchInstance' },
+      ],
+    },
+  ).querySelector('table')!
+  expect(
+    Array.from(table.tBodies[0].rows, (row) => [
+      row.cells[0].querySelector('span')?.textContent,
+      row.querySelector('code')?.textContent,
+      row.cells[1].textContent,
+    ]),
+  ).toEqual([
+    ['example.2.0.12', '1.3.2.0.12', 'immediate (0) seconds'],
+    ['example.10.1.7', '1.3.10.1.7', '-3 seconds'],
+    ['example.11.0.0', '1.3.11.0.0', 'Unavailable'],
+  ])
+})
+
+it('shows binary and Counter64 values losslessly without metadata', () => {
+  const container = renderResults(
+    { ...branch, kind: 'column' },
+    {
+      success: true,
+      operation: 'walk',
+      elapsedMs: 3,
+      truncated: false,
+      results: [
+        { oid: '1.3.1', type: 'OctetString', value: 'AP8=', encoding: 'base64' },
+        { oid: '1.3.2', type: 'Counter64', value: '18446744073709551615' },
+        { oid: '1.3.3', type: 'OctetString', value: '<b>raw</b>' },
+      ],
+    },
+  )
+  expect(
+    Array.from(container.querySelectorAll('td:last-child'), (cell) => cell.textContent),
+  ).toEqual(['Binary (Base64) · AP8=', '18446744073709551615', '<b>raw</b>'])
+  expect(container.querySelector('b')).toBeNull()
 })

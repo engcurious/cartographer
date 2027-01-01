@@ -369,12 +369,51 @@ it('queries only on a scalar click or Walk and ignores superseded responses', as
       operation: 'walk',
     })
     await act(async () => finish(Response.json({ success: false, error: 'timeout' })))
+    expect(container.textContent).toContain('WALK returned 0 instances')
+    expect(container.querySelector('table')).toBeNull()
     expect(container.textContent).toContain('Results truncated')
     expect(container.textContent).not.toContain('timed out')
-    request.mockResolvedValueOnce(Response.json({ success: false, error: 'oid' }, { status: 502 }))
+    request.mockResolvedValueOnce(
+      Response.json(
+        {
+          success: false,
+          error: 'oid',
+          operation: 'get',
+          elapsedMs: 3,
+          truncated: false,
+          results: [
+            {
+              oid: scalar.oid + '.0',
+              type: 'NoSuchInstance',
+              value: null,
+              error: 'NoSuchInstance',
+            },
+          ],
+        },
+        { status: 502 },
+      ),
+    )
     await click('model')
     expect(container.textContent).toContain('unavailable')
+    expect(container.textContent).toContain('Unavailable')
+    expect(container.textContent).toContain(scalar.oid + '.0')
     expect(container.textContent).not.toContain('Results truncated')
+    request.mockResolvedValueOnce(
+      Response.json({
+        success: true,
+        operation: 'get',
+        results: [{ oid: scalar.oid + '.0', type: 'OctetString', value: 'UPS 1000' }],
+        elapsedMs: 5,
+        truncated: false,
+      }),
+    )
+    await click('model')
+    const panel = container.querySelector('[aria-label="Object details"]')!
+    expect(panel.textContent).toMatch(/GET succeeded.*UPS 1000.*model\.0.*1\.3\.1\.0.*Name/)
+    expect(request).toHaveBeenCalledTimes(6)
+    await click('outlet')
+    expect(container.textContent).not.toContain('UPS 1000')
+    expect(request).toHaveBeenCalledTimes(6)
     request.mockReturnValueOnce(new Promise(() => {}))
     await click('model')
     await act(async () => container.querySelector<HTMLButtonElement>('dialog button')!.click())

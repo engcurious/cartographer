@@ -18,6 +18,7 @@ import { queryOperation } from '../snmp/oids'
 import type { QueryResult } from '../snmp/query'
 import { DeviceSelector, type DeviceOption } from './DeviceSelector'
 import { OIDDetails } from './OIDDetails'
+import { OIDResults } from './OIDResults'
 import { OIDTree } from './OIDTree'
 import { snmpMessages } from './TestSNMPButton'
 
@@ -59,6 +60,7 @@ function QueryFeedback({ result }: { result: QueryResult }) {
     return (
       <Banner type="danger">
         {message ?? 'Unable to query this object. Reopen the MIB and try again.'}
+        {'truncated' in result && result.truncated && ' Results truncated.'}
       </Banner>
     )
   }
@@ -241,6 +243,9 @@ export function MIBBrowser({ id, filename, slug }: FileInfo & { slug: string }) 
                     <QueryFeedback result={query} />
                   )}
                 </div>
+              )}
+              {selected && query && query !== 'loading' && (
+                <OIDResults definition={selected} result={query} />
               )}
               <OIDDetails definition={selected} />
             </section>
