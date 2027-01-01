@@ -10,7 +10,7 @@ const nextConfig: NextConfig = {
   // The isolated reader runs directly in Node, outside the Next.js bundle.
   outputFileTracingIncludes: {
     '/*': [
-      './src/mib/worker.ts',
+      './src/mib/{worker,types}.ts',
       './src/snmp/oids.ts',
       './node_modules/{net-snmp,asn1-ber,smart-buffer}/{package.json,index.js,lib/**/*,build/*.js}',
     ],

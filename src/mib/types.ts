@@ -1,3 +1,5 @@
+export const MAX_MIB_BYTES = 2 * 1024 * 1024
+
 export type MIBDiagnostic = {
   code:
     | 'invalid-file'

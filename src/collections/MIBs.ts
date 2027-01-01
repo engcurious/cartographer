@@ -1,20 +1,35 @@
 import { isUtf8 } from 'node:buffer'
-import { type CollectionConfig, ValidationError } from 'payload'
+import { type CollectionConfig, type File, type PayloadRequest, ValidationError } from 'payload'
 
 import { isAdminUser } from '../access/isAdminUser'
+import { readMIB } from '../mib/reader'
+import { MAX_MIB_BYTES } from '../mib/types'
 
-function validateMIB(name: string, data: Buffer) {
+async function validateMIB({ name, data }: File, req: PayloadRequest) {
   if (name.includes('.') && !/\.(mib|txt|my|asn1)$/i.test(name)) {
     return 'Upload a .mib, .txt, .my, .asn1 or extensionless MIB file.'
   }
-  if (data.length > 2 * 1024 * 1024) return 'MIB files must be at most 2 MiB.'
-  const text = data.toString('utf8')
-  if (!isUtf8(data) || /(?![\t\r\n])\p{Cc}/u.test(text)) return 'Upload a UTF-8 text file.'
+  if (data.length > MAX_MIB_BYTES) return 'MIB files must be at most 2 MiB.'
+  if (!isUtf8(data) || /(?![\t\r\n])\p{Cc}/u.test(data.toString('utf8')))
+    return 'Upload a UTF-8 text file.'
 
-  // Check only the opening declaration, allowing leading ASN.1 comments.
-  const source = text.replace(/--[^\r\n]*/g, '').trimStart()
-  if (!/^[A-Za-z][\w-]*\s+DEFINITIONS\s*::=\s*BEGIN\b/.test(source)) {
-    return 'Expected a MIB module declaration.'
+  try {
+    await readMIB(data)
+  } catch (error) {
+    const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined
+    if (code === 'missing-dependency') {
+      req.payload.logger.warn('MIB validation incomplete because an imported module is missing.')
+      return
+    }
+    if (code === 'timeout') return 'MIB validation timed out.'
+    if (code === 'limit') return 'This MIB exceeds the reader’s resource limits.'
+    if (code === 'missing-symbol') return 'An imported symbol is missing from its module.'
+    if (code === 'invalid-oid') return 'The MIB contains an invalid or unresolved OID.'
+    if (code === 'invalid-file') return 'The MIB reader could not read or parse this file.'
+    if (code === 'invalid-module' || code === 'conflict') {
+      return 'Upload a complete, valid MIB module.'
+    }
+    return 'MIB validation failed. Please try again.'
   }
 }
 
@@ -43,9 +58,12 @@ export const MIBs: CollectionConfig = {
   },
   hooks: {
     beforeOperation: [
-      ({ operation, req: { file } }) => {
+      async ({ operation, overrideAccess, req }) => {
+        const { file } = req
         if (!file || (operation !== 'create' && operation !== 'update')) return
-        const message = validateMIB(file.name, file.data)
+        // Payload runs this hook before access control. Skip parsing requests it will deny.
+        if (!overrideAccess && !isAdminUser({ req })) return
+        const message = await validateMIB(file, req)
         if (message) throw new ValidationError({ errors: [{ path: 'file', message }] })
         // Browsers and local file paths often supply a generic or missing MIME type for MIBs.
         file.mimetype = 'text/plain'

@@ -1,15 +1,19 @@
 // @vitest-environment node
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { getPayload, handleEndpoints, type Payload, ValidationError } from 'payload'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+
+import * as reader from '@/mib/reader'
 
 const key = 'mibs-test'
-const contents = Buffer.from('-- café\r\nTEST-MIB DEFINITIONS ::= BEGIN\r\nEND\r\n')
+const bundled = (name: string) => readFile(`node_modules/net-snmp/lib/mibs/${name}.mib`)
+const contents = await bundled('SNMPv2-MIB')
 const limit = 2 * 1024 * 1024
 let directory: string
+let snapshots: string
 let payload: Payload
 let admin: Awaited<ReturnType<typeof login>>
 let regular: typeof admin
@@ -37,6 +41,12 @@ beforeAll(async () => {
   payload = await getPayload({ config, key })
   admin = await login('admin')
   regular = await login('user')
+  snapshots = await mkdtemp(join(directory, 'snapshots-'))
+  vi.stubEnv('TMPDIR', snapshots)
+})
+
+afterEach(async () => {
+  expect(await readdir(snapshots)).toEqual([])
 })
 
 afterAll(async () => {
@@ -86,6 +96,31 @@ describe('MIB Library', () => {
     },
   )
 
+  it('accepts metadata warnings and distinguishes them from incomplete validation', async () => {
+    using warn = vi.spyOn(payload.logger, 'warn')
+    const conventions = await upload('SNMPv2-TC', await bundled('SNMPv2-TC'))
+    expect(conventions.filename).toBe('SNMPv2-TC')
+    expect(warn).not.toHaveBeenCalled()
+
+    const interfaces = await bundled('IF-MIB')
+    const doc = await upload('IF-MIB', interfaces)
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('validation incomplete'))
+    expect(await readFile(join(directory, 'mibs', doc.filename!))).toEqual(interfaces)
+  })
+
+  it('rejects timeouts and unexpected failures without leaking details or leaving files', async () => {
+    const original = reader.readMIB
+    using parse = vi.spyOn(reader, 'readMIB')
+    parse.mockImplementationOnce((input) => original(input, { timeoutMs: 1 }))
+    await expect(upload('timeout.mib')).rejects.toMatchObject({
+      data: { errors: [{ path: 'file', message: 'MIB validation timed out.' }] },
+    })
+    parse.mockRejectedValueOnce(new Error('/private/details'))
+    await expect(upload('failure.mib')).rejects.toMatchObject({
+      data: { errors: [{ path: 'file', message: 'MIB validation failed. Please try again.' }] },
+    })
+  })
+
   it('accepts 2 MiB and rejects larger files', async () => {
     const data = Buffer.alloc(limit + 1, ' ')
     contents.copy(data)
@@ -103,12 +138,22 @@ describe('MIB Library', () => {
     ['program.mib', Buffer.from('MZ\x90\x00')],
     ['script', Buffer.from('#!/bin/sh\necho hello')],
     ['other.txt', Buffer.from('unrelated text')],
+    ['malformed.mib', Buffer.from('TEST-MIB DEFINITIONS ::= BEGIN\nbroken OBJECT-TYPE\nEND')],
+    ['truncated.mib', contents.subarray(0, contents.length / 2)],
+    ['bad-import.mib', Buffer.from('BAD-MIB DEFINITIONS ::= BEGIN IMPORTS x FROM 123; END')],
+    [
+      'missing-symbol.mib',
+      Buffer.from(
+        contents.toString().replace('FROM SNMPv2-SMI', ', unknownSymbol FROM SNMPv2-SMI'),
+      ),
+    ],
   ] as const)('rejects %s', async (name, data) => {
     await expect(upload(name, data)).rejects.toThrow(ValidationError)
   })
 
   it('denies all operations and the known file URL to non-admins', async () => {
     const doc = await upload('private.my')
+    using parse = vi.spyOn(reader, 'readMIB')
     for (const session of [regular, null]) {
       const options = { collection: 'mibs', user: session?.user, overrideAccess: false } as const
       const forbidden = { status: 403 }
@@ -122,6 +167,7 @@ describe('MIB Library', () => {
       await expect(payload.delete({ ...options, id: doc.id })).rejects.toMatchObject(forbidden)
       expect((await download(doc.url!, session?.token)).status).toBe(403)
     }
+    expect(parse).not.toHaveBeenCalled()
   })
 
   it('edits, replaces and deletes without overwriting another upload or Media', async () => {
@@ -140,6 +186,7 @@ describe('MIB Library', () => {
     expect(second.filename).not.toBe(first.filename)
     const record = { ...options, collection: 'mibs', id: second.id } as const
     const data = { description: 'Device', notes: 'Local' }
+    using parse = vi.spyOn(reader, 'readMIB')
     const edited = await payload.update({ ...record, data })
     expect(edited).toMatchObject({
       ...data,
@@ -149,12 +196,21 @@ describe('MIB Library', () => {
     expect(edited.updatedBy?.value).toBe(admin.user.id)
     expect(Date.parse(edited.updatedAt)).toBeGreaterThanOrEqual(Date.parse(edited.createdAt))
 
+    await payload.find({ ...options, collection: 'mibs' })
+    expect((await download(edited.url!, admin.token)).status).toBe(200)
+    expect(parse).not.toHaveBeenCalled()
+
     const stored = (filename: string) => readFile(join(directory, 'mibs', filename))
     await expect(
-      payload.update({ ...record, data: {}, file: file(name, Buffer.from('invalid')) }),
+      payload.update({
+        ...record,
+        data: { notes: 'discard' },
+        file: file(name, contents.subarray(0, 500)),
+      }),
     ).rejects.toThrow(ValidationError)
     expect(await stored(second.filename!)).toEqual(contents)
-    const replacement = Buffer.concat([contents, Buffer.from('-- revised')])
+    expect(await payload.findByID(record)).toEqual(edited)
+    const replacement = Buffer.concat([Buffer.from('-- café\r\n'), contents])
     const updated = await payload.update({
       ...record,
       data: {},
@@ -171,5 +227,6 @@ describe('MIB Library', () => {
       filename: first.filename,
     })
     expect(await (await download(media.url!)).text()).toBe('media')
+    expect(parse).toHaveBeenCalledTimes(2)
   })
 })

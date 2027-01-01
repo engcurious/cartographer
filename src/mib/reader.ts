@@ -1,5 +1,5 @@
 import { fork } from 'node:child_process'
-import { mkdtempDisposable } from 'node:fs/promises'
+import { mkdtempDisposable, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 
@@ -7,11 +7,11 @@ import type { MIBDiagnostic, MIBModule } from './types'
 
 type ReadOptions = { dependencies?: readonly string[]; timeoutMs?: number }
 
-/** Only pass absolute paths selected by trusted server code, never client-supplied paths.
+/** Pass uploaded bytes or absolute paths selected by trusted server code, never client-supplied paths.
  * Dependencies must be in load order. Failures reject with a serializable MIBDiagnostic.
  */
 export async function readMIB(
-  filePath: string,
+  input: string | Buffer,
   { dependencies = [], timeoutMs = 5000 }: ReadOptions = {},
 ): Promise<MIBModule> {
   if (
@@ -25,7 +25,8 @@ export async function readMIB(
       message: 'Invalid dependency count or time limit.',
     } satisfies MIBDiagnostic
   }
-  const files = [...dependencies, filePath]
+  const files = [...dependencies]
+  if (typeof input === 'string') files.push(input)
   if (files.some((file) => !isAbsolute(file) || file.includes('\0') || /^[/\\]{2}/.test(file))) {
     throw {
       code: 'invalid-file',
@@ -36,13 +37,22 @@ export async function readMIB(
   const failed: MIBDiagnostic = { code: 'worker-failed', message: 'MIB reader could not complete.' }
   try {
     await using directory = await mkdtempDisposable(join(tmpdir(), 'cartographer-mib-'))
+    if (typeof input !== 'string') {
+      // The worker can use this private snapshot directly, without the client filename.
+      await writeFile(join(directory.path, 'upload.mib'), input)
+      files.push('upload.mib')
+    }
     return await new Promise<MIBModule>((resolve, reject) => {
-      const child = fork(join(process.cwd(), 'src/mib/worker.ts'), files, {
-        cwd: directory.path,
-        env: { NODE_ENV: 'production' },
-        execArgv: ['--max-old-space-size=128'],
-        stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
-      })
+      const child = fork(
+        /* turbopackIgnore: true */ join(process.cwd(), 'src/mib/worker.ts'),
+        files,
+        {
+          cwd: directory.path,
+          env: { NODE_ENV: 'production' },
+          execArgv: ['--max-old-space-size=128'],
+          stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+        },
+      )
       let result: MIBModule | undefined
       let error: MIBDiagnostic | undefined
       const timer = setTimeout(() => {

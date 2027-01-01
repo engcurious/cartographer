@@ -1,9 +1,10 @@
 // Executed once by Node with native TypeScript stripping. Keep runtime imports independent of Next.
 import { readFileSync, statSync, writeFileSync } from 'node:fs'
+import { isAbsolute } from 'node:path'
 import snmp from 'net-snmp'
 
 import { validNumericOid } from '../snmp/oids.ts'
-import type { MIBDefinition, MIBDiagnostic, MIBModule } from './types'
+import { MAX_MIB_BYTES, type MIBDefinition, type MIBDiagnostic, type MIBModule } from './types.ts'
 
 // @types/net-snmp leaves the store untyped. Only describe fields consumed here.
 type Raw = {
@@ -48,8 +49,7 @@ function prepare(path: string, index: number) {
   const stat = statSync(path)
   if (!stat.isFile() || !stat.size) fail('invalid-file', 'Expected a nonempty MIB file.')
   remaining -= stat.size
-  if (stat.size > 2 * 1024 * 1024 || remaining < 0)
-    fail('limit', 'MIB input exceeds the size limit.')
+  if (stat.size > MAX_MIB_BYTES || remaining < 0) fail('limit', 'MIB input exceeds the size limit.')
 
   const source = readFileSync(path, 'utf8')
   const text = source.replace(/--[^\r\n]*|"[^"]*"/g, ' ').trim()
@@ -74,8 +74,8 @@ function prepare(path: string, index: number) {
   }
 
   // ModuleStore keys input buffers by basename. Give each checked snapshot its own name.
-  const file = `input-${index}.mib`
-  writeFileSync(file, source)
+  const file = isAbsolute(path) ? `input-${index}.mib` : path
+  if (file !== path) writeFileSync(file, source)
   return { name, file, text, importText: importText ?? '' }
 }
 
@@ -83,7 +83,8 @@ function load(store: Store, { name, file, text, importText }: ReturnType<typeof 
   // Missing imports can throw an opaque TypeError before getModule is available.
   const dependencies = new Map<string, ModuleData>()
   for (const [, dependency] of importText.matchAll(/\bFROM\s+([\w-]+)/g)) {
-    const imported = identifier.test(dependency) && store.getModule(dependency)
+    if (!identifier.test(dependency)) fail('invalid-module', `Invalid import in ${name}.`)
+    const imported = store.getModule(dependency)
     if (!imported) {
       fail('missing-dependency', `Missing dependency for ${name}: ${dependency.slice(0, 128)}.`)
     }
@@ -98,7 +99,7 @@ function load(store: Store, { name, file, text, importText }: ReturnType<typeof 
   const importedSymbols = new Map<string, Raw>()
   for (const [dependency, symbols] of Object.entries(imports)) {
     const imported = dependencies.get(dependency)
-    if (!imported) fail('missing-dependency', `Invalid imports in ${name}.`)
+    if (!imported) fail('invalid-module', `Invalid imports in ${name}.`)
     for (const symbol of symbols) {
       if (!identifier.test(symbol)) fail('invalid-module', `Invalid import in ${name}.`)
       if (!Object.hasOwn(imported, symbol))
