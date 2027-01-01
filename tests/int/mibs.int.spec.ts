@@ -15,7 +15,6 @@ const revision = Buffer.from(contents.toString().replaceAll('200210160000Z', '20
 const standalone = Buffer.from(
   'EXAMPLE-MIB DEFINITIONS ::= BEGIN\nbranch OBJECT IDENTIFIER ::= { iso 3 }\nEND',
 )
-const limit = 2 * 1024 * 1024
 let directory: string
 let snapshots: string
 let payload: Payload
@@ -333,11 +332,33 @@ describe('MIB Library', () => {
     })
   })
 
-  it('accepts 2 MiB and rejects larger files', async () => {
+  it('uploads, browses and replaces files up to 10 MiB and rejects one byte more', async () => {
+    const limit = 10 * 1024 * 1024
     const data = Buffer.alloc(limit + 1, ' ')
     contents.copy(data)
-    expect((await upload('limit.MIB', data.subarray(0, limit))).filesize).toBe(limit)
-    await expect(upload('large.mib', data)).rejects.toThrow(ValidationError)
+    const exact = data.subarray(0, limit)
+    const doc = await upload('limit.MIB', exact)
+    expect(doc.filesize).toBe(limit)
+    await expect(upload('duplicate.mib', exact)).rejects.toMatchObject(duplicate('SNMPv2-MIB'))
+    await expect(upload('large.mib', data)).rejects.toThrow('MIB files must be at most 10 MiB.')
+
+    const response = await download(`/api/mibs/${doc.id}/browse`, admin.token)
+    expect((await response.json()).module.name).toBe('SNMPv2-MIB')
+    const replace = (size: number) =>
+      payload.update({
+        collection: 'mibs',
+        user: admin.user,
+        overrideAccess: false,
+        id: doc.id,
+        data: {},
+        file: file('replacement.mib', data.subarray(0, size)),
+      })
+    await expect(replace(limit + 1)).rejects.toThrow(ValidationError)
+    expect((await readFile(join(directory, 'mibs', doc.filename!))).equals(exact)).toBe(true)
+    await expect(replace(3 * 1024 * 1024)).resolves.toMatchObject({
+      id: doc.id,
+      filesize: 3 * 1024 * 1024,
+    })
   })
 
   it.each([

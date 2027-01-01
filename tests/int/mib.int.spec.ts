@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { readMIB } from '@/mib/reader'
+import { MAX_MIB_BYTES } from '@/mib/types'
 import { validNumericOid } from '@/snmp/oids'
 
 const bundled = (name: string) => resolve('node_modules/net-snmp/lib/mibs', name + '.mib')
@@ -298,7 +299,7 @@ END`)
       message: 'Unable to read or parse the MIB files.',
     })
     await expect(readMIB('../client-input')).rejects.toMatchObject({ code: 'invalid-file' })
-    await expect(readMIB(await fixture(' '.repeat(2097153)))).rejects.toMatchObject({
+    await expect(readMIB(await fixture(' '.repeat(MAX_MIB_BYTES + 1)))).rejects.toMatchObject({
       code: 'limit',
     })
   })
@@ -394,7 +395,7 @@ END`
     })
   })
 
-  it('enforces per-file, combined and dependency count limits on the selected modules', async () => {
+  it('enforces per-file and dependency count limits on the selected modules', async () => {
     const libraryDir = await library()
     const input = Buffer.from(branch('TARGET', 'MOD1'))
     const mod = (i: number) => branch('MOD' + i, 'MOD' + (i + 1))
@@ -404,12 +405,22 @@ END`
       code: 'limit',
       message: expect.stringContaining('MOD17-MIB'),
     })
-    await writeFile(path(1), mod(1).padEnd(2097153))
+    await writeFile(path(1), mod(1).padEnd(MAX_MIB_BYTES + 1))
     await expect(readMIB(input, { libraryDir })).rejects.toMatchObject({
       code: 'limit',
       message: expect.stringContaining('size'),
     })
-    for (let i = 1; i <= 4; i++) await writeFile(path(i), mod(i).padEnd(2097152))
+  })
+
+  it('accepts 32 MiB across the target and resolved dependencies and rejects one byte more', async () => {
+    const libraryDir = await library()
+    const size = 8 * 1024 * 1024
+    await writeFile(join(libraryDir, 'base'), root.padEnd(size))
+    await writeFile(join(libraryDir, 'left'), branch('LEFT', 'ROOT').padEnd(size))
+    await writeFile(join(libraryDir, 'middle'), branch('MIDDLE', 'LEFT').padEnd(size))
+    const input = Buffer.from(branch('TARGET', 'MIDDLE').padEnd(size + 1))
+    const result = await readMIB(input.subarray(0, size), { libraryDir })
+    expect(result.definitions[0].oid).toBe('1.3.6.1.4.1.42.1.1.1')
     await expect(readMIB(input, { libraryDir })).rejects.toMatchObject({
       code: 'limit',
       message: expect.stringContaining('size'),

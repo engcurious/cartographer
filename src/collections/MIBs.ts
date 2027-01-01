@@ -45,7 +45,8 @@ function validateFile({ name, data }: File) {
   if (name.includes('.') && !/\.(mib|txt|my|asn1)$/i.test(name)) {
     return 'Upload a .mib, .txt, .my, .asn1 or extensionless MIB file.'
   }
-  if (data.length > MAX_MIB_BYTES) return 'MIB files must be at most 2 MiB.'
+  if (data.length > MAX_MIB_BYTES)
+    return `MIB files must be at most ${MAX_MIB_BYTES / (1024 * 1024)} MiB.`
   if (!isUtf8(data) || /(?![\t\r\n])\p{Cc}/u.test(data.toString('utf8')))
     return 'Upload a UTF-8 text file.'
 }

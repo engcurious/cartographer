@@ -101,7 +101,7 @@ function discover(directory: string) {
 }
 
 // Check the envelope only. ModuleStore remains responsible for the SMI grammar.
-let remaining = 8 * 1024 * 1024
+let remaining = 32 * 1024 * 1024
 function prepare(path: string, index?: number) {
   const stat = statSync(path)
   if (!stat.isFile() || !stat.size) fail('invalid-file', 'Expected a nonempty MIB file.')
