@@ -11,6 +11,10 @@ import * as reader from '@/mib/reader'
 const key = 'mibs-test'
 const bundled = (name: string) => readFile(`node_modules/net-snmp/lib/mibs/${name}.mib`)
 const contents = await bundled('SNMPv2-MIB')
+const revision = Buffer.from(contents.toString().replaceAll('200210160000Z', '202701010000Z'))
+const standalone = Buffer.from(
+  'EXAMPLE-MIB DEFINITIONS ::= BEGIN\nbranch OBJECT IDENTIFIER ::= { iso 3 }\nEND',
+)
 const limit = 2 * 1024 * 1024
 let directory: string
 let snapshots: string
@@ -46,6 +50,7 @@ beforeAll(async () => {
 })
 
 afterEach(async () => {
+  await payload.delete({ collection: 'mibs', user: admin.user, overrideAccess: false, where: {} })
   expect(await readdir(snapshots)).toEqual([])
 })
 
@@ -68,6 +73,11 @@ function upload(name: string, data = contents) {
     data: {},
     file: file(name, data),
   })
+}
+
+function duplicate(name: string) {
+  const message = expect.stringContaining(`The ${name} module already exists`)
+  return { name: 'ValidationError', message, data: { errors: [{ path: 'file', message }] } }
 }
 
 function download(url: string, token?: string) {
@@ -95,6 +105,63 @@ describe('MIB Library', () => {
       expect(Buffer.from(await response.arrayBuffer())).toEqual(contents)
     },
   )
+
+  it('rejects duplicate declarations across filenames and revisions until deleted', async () => {
+    const doc = await upload('standard.mib')
+    const conflict = duplicate('SNMPv2-MIB')
+    await expect(upload('standard.mib')).rejects.toMatchObject(conflict)
+    await expect(upload('different.txt')).rejects.toMatchObject(conflict)
+    await expect(upload('new.my', revision)).rejects.toMatchObject(conflict)
+    const record = {
+      collection: 'mibs',
+      id: doc.id,
+      user: admin.user,
+      overrideAccess: false,
+    } as const
+    await expect(payload.duplicate(record)).rejects.toMatchObject({ status: 400 })
+    expect(await readdir(join(directory, 'mibs'))).toEqual([doc.filename])
+    await payload.delete(record)
+    expect((await upload('new.my', revision)).id).not.toBe(doc.id)
+  })
+
+  it('stores one copy of a standalone module during simultaneous uploads', async () => {
+    const results = await Promise.allSettled(
+      ['one.mib', 'two.txt', 'three.my'].map((name) => upload(name, standalone)),
+    )
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1)
+    for (const result of results) {
+      if (result.status === 'rejected')
+        expect(result.reason).toMatchObject(duplicate('EXAMPLE-MIB'))
+    }
+    expect(await readdir(join(directory, 'mibs'))).toHaveLength(1)
+  })
+
+  it('rejects just the duplicate in the sequence of multipart requests used by bulk upload', async () => {
+    const statuses = []
+    for (const [name, bytes] of [
+      ['one.mib', standalone],
+      ['two.my', standalone],
+      ['three.txt', contents],
+    ] as const) {
+      const body = new FormData()
+      body.set('_payload', '{}')
+      body.set('file', new Blob([new Uint8Array(bytes)], { type: 'text/plain' }), name)
+      const response = await handleEndpoints({
+        config: payload.config,
+        payloadInstanceCacheKey: key,
+        request: new Request('http://localhost/api/mibs', {
+          method: 'POST',
+          headers: { Authorization: 'JWT ' + admin.token },
+          body,
+        }),
+      })
+      statuses.push(response.status)
+      if (response.status === 400)
+        expect((await response.json()).errors[0]).toMatchObject(duplicate('EXAMPLE-MIB'))
+    }
+    expect(statuses).toEqual([201, 400, 201])
+    expect((await readdir(join(directory, 'mibs'))).sort()).toEqual(['one.mib', 'three.txt'])
+  })
 
   it('validates standard uploads and replacements against the actual file contents', async () => {
     using warn = vi.spyOn(payload.logger, 'warn')
@@ -143,6 +210,7 @@ describe('MIB Library', () => {
     const first = await upload('dependent.my', interfaces)
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('IANAifType-MIB'))
     warn.mockClear()
+    await expect(upload('duplicate.txt', interfaces)).rejects.toMatchObject(duplicate('IF-MIB'))
     const dependency = await upload('renamed.txt', await bundled('IANAifType-MIB'))
     const options = {
       collection: 'mibs',
@@ -155,7 +223,13 @@ describe('MIB Library', () => {
       libraryDir: join(directory, 'mibs'),
     })
     expect(resolved.name).toBe('IF-MIB')
-    await upload('resolved.my', interfaces)
+    await payload.update({
+      ...options,
+      id: first.id,
+      data: {},
+      file: file('resolved.my', interfaces),
+    })
+    await payload.delete({ ...options, id: first.id })
     expect(warn).not.toHaveBeenCalled()
 
     await payload.update({
@@ -238,7 +312,7 @@ describe('MIB Library', () => {
       data: { alt: 'Separate' },
       file: file(name, Buffer.from('media')),
     })
-    const first = await upload(name)
+    const first = await upload(name, standalone)
     const second = await upload(name)
     expect(first.id).toMatch(/^[\da-f]{8}-[\da-f]{4}-7[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/)
     expect(first.createdBy?.value).toBe(admin.user.id)
@@ -269,23 +343,38 @@ describe('MIB Library', () => {
     ).rejects.toThrow(ValidationError)
     expect(await stored(second.filename!)).toEqual(contents)
     expect(await payload.findByID(record)).toEqual(edited)
-    const replacement = Buffer.concat([Buffer.from('-- café\r\n'), contents])
+    await expect(
+      payload.update({
+        ...record,
+        data: { notes: 'discard' },
+        file: file('other.txt', standalone),
+      }),
+    ).rejects.toMatchObject(duplicate('EXAMPLE-MIB'))
+    expect(await stored(second.filename!)).toEqual(contents)
+    expect(await payload.findByID(record)).toEqual(edited)
+    const replacement = Buffer.concat([Buffer.from('-- café\r\n'), revision])
     const updated = await payload.update({
       ...record,
       data: {},
       file: file(name, replacement),
       overwriteExistingFiles: true,
     })
-    expect(updated).toMatchObject(data)
+    expect(updated).toMatchObject({
+      ...data,
+      id: second.id,
+      createdAt: second.createdAt,
+      createdBy: second.createdBy,
+      updatedBy: { value: admin.user.id },
+    })
     expect(await stored(updated.filename!)).toEqual(replacement)
     await expect(stored(second.filename!)).rejects.toMatchObject({ code: 'ENOENT' })
     await payload.delete(record)
     await expect(stored(updated.filename!)).rejects.toMatchObject({ code: 'ENOENT' })
-    expect(await stored(first.filename!)).toEqual(contents)
+    expect(await stored(first.filename!)).toEqual(standalone)
     expect(await payload.findByID({ ...record, id: first.id })).toMatchObject({
       filename: first.filename,
     })
     expect(await (await download(media.url!)).text()).toBe('media')
-    expect(parse).toHaveBeenCalledTimes(2)
+    expect(parse).toHaveBeenCalledTimes(3)
   })
 })

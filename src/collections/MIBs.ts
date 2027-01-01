@@ -6,6 +6,40 @@ import { isAdminUser } from '../access/isAdminUser'
 import { readMIB } from '../mib/reader'
 import { MAX_MIB_BYTES, type MIBDiagnostic } from '../mib/types'
 
+// Keep filename allocation, discovery and storage together for concurrent requests in this process.
+let activeUpload: { req: PayloadRequest; done: Promise<void>; finish: () => void } | undefined
+
+async function beginUpload(req: PayloadRequest) {
+  while (activeUpload) await activeUpload.done
+  let release!: () => void
+  const done = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  // Local API exceptions outside our hooks don't run Payload's HTTP afterError hook.
+  const timer = setTimeout(() => finishUpload({ req }), 30_000).unref()
+  activeUpload = {
+    req,
+    done,
+    finish: () => {
+      clearTimeout(timer)
+      release()
+    },
+  }
+}
+
+function finishUpload({ req }: { req: PayloadRequest }) {
+  if (activeUpload?.req !== req) return
+  activeUpload.finish()
+  activeUpload = undefined
+}
+
+function rejectUpload(message: string): never {
+  const error = new ValidationError({ errors: [{ path: 'file', message }] })
+  // Payload's bulk uploader displays the top-level message in its error toast.
+  error.message = message
+  throw error
+}
+
 function validateFile({ name, data }: File) {
   if (name.includes('.') && !/\.(mib|txt|my|asn1)$/i.test(name)) {
     return 'Upload a .mib, .txt, .my, .asn1 or extensionless MIB file.'
@@ -22,7 +56,7 @@ async function validateMIB(
   excludeFilename?: string,
 ) {
   try {
-    await readMIB(data, { libraryDir, excludeFilename })
+    await readMIB(data, { libraryDir, excludeFilename, rejectDuplicate: true })
   } catch (error) {
     const { code, message } = (error ?? {}) as Partial<MIBDiagnostic>
     if (code === 'missing-dependency') {
@@ -54,6 +88,7 @@ export const MIBs: CollectionConfig = {
     update: isAdminUser,
     delete: isAdminUser,
   },
+  disableDuplicate: true,
   versions: false,
   upload: {
     pasteURL: false,
@@ -71,9 +106,10 @@ export const MIBs: CollectionConfig = {
         // Payload checks access after this hook.
         if (!overrideAccess && !isAdminUser({ req })) return
         const message = validateFile(file)
-        if (message) throw new ValidationError({ errors: [{ path: 'file', message }] })
+        if (message) rejectUpload(message)
         // Browsers and local file paths often supply a generic or missing MIME type for MIBs.
         file.mimetype = 'text/plain'
+        return beginUpload(req)
       },
     ],
     beforeValidate: [
@@ -82,9 +118,14 @@ export const MIBs: CollectionConfig = {
         // Payload supplies the previous filename here, before it replaces any stored bytes.
         const directory = resolve(collection.upload.staticDir ?? collection.slug)
         const message = await validateMIB(req.file.data, req, directory, originalDoc?.filename)
-        if (message) throw new ValidationError({ errors: [{ path: 'file', message }] })
+        if (message) {
+          finishUpload({ req })
+          rejectUpload(message)
+        }
       },
     ],
+    afterOperation: [finishUpload],
+    afterError: [finishUpload],
   },
   fields: [
     { name: 'description', type: 'textarea' },

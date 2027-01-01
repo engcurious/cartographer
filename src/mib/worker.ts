@@ -68,7 +68,7 @@ function declaration(source: string) {
   return { name, text }
 }
 
-// Scan only on the first unresolved import. Never derive a path from a module name.
+// Scan once for uploads or on the first unresolved import for ordinary reads.
 function discover(directory: string) {
   const files = new Map<string, string | null>()
   if (!existsSync(directory)) return files
@@ -378,6 +378,18 @@ function read(): MIBModule {
   const inputs = process.argv.slice(2).map(prepare)
   const supplied = new Map(inputs.map((input) => [input.name, input]))
   if (supplied.size !== inputs.length) fail('conflict', 'Supply only one file per MIB module.')
+  const target = inputs.pop()
+  if (!target) fail('invalid-file', 'Missing MIB file.')
+
+  const directory = process.env.MIB_LIBRARY_DIR
+  let files = directory && process.env.MIB_REJECT_DUPLICATE ? discover(directory) : undefined
+  if (files?.has(target.name)) {
+    fail(
+      'conflict',
+      `The ${target.name} module already exists in the MIB Library. Replace the existing file to update its revision.`,
+    )
+  }
+
   let store: Store = snmp.createModuleStore()
   const bases = store.getModuleNames(true)
   const bundled = new Map<string, string>()
@@ -390,12 +402,8 @@ function read(): MIBModule {
       bundled.set(base, fileURLToPath(new URL(`lib/mibs/${base}.mib`, entry)))
     }
   }
-  const target = inputs.pop()
-  if (!target) fail('invalid-file', 'Missing MIB file.')
 
-  const directory = process.env.MIB_LIBRARY_DIR
   const visiting = new Set([target.name])
-  let files: ReturnType<typeof discover> | undefined
   let count = inputs.length
 
   function resolve(name: string): ModuleData | undefined {

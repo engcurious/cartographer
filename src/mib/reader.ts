@@ -9,6 +9,7 @@ type ReadOptions = {
   dependencies?: readonly string[]
   libraryDir?: string
   excludeFilename?: string
+  rejectDuplicate?: boolean
   timeoutMs?: number
 }
 
@@ -18,7 +19,13 @@ type ReadOptions = {
  */
 export async function readMIB(
   input: string | Buffer,
-  { dependencies = [], libraryDir, excludeFilename, timeoutMs = 5000 }: ReadOptions = {},
+  {
+    dependencies = [],
+    libraryDir,
+    excludeFilename,
+    rejectDuplicate,
+    timeoutMs = 5000,
+  }: ReadOptions = {},
 ): Promise<MIBModule> {
   if (
     dependencies.length > MAX_MIB_DEPENDENCIES ||
@@ -59,6 +66,7 @@ export async function readMIB(
             NODE_ENV: 'production',
             MIB_LIBRARY_DIR: libraryDir,
             MIB_EXCLUDE_FILENAME: excludeFilename,
+            MIB_REJECT_DUPLICATE: rejectDuplicate ? '1' : undefined,
           },
           execArgv: ['--max-old-space-size=128'],
           stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
