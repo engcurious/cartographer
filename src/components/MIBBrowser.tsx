@@ -10,13 +10,16 @@ import {
   Spinner,
   useModal,
 } from '@payloadcms/ui'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import type { MIBDefinition, MIBModule } from '../mib/types'
 import type { Mib } from '../payload-types'
+import { queryOperation } from '../snmp/oids'
+import type { QueryResult } from '../snmp/query'
 import { DeviceSelector, type DeviceOption } from './DeviceSelector'
 import { OIDDetails } from './OIDDetails'
 import { OIDTree } from './OIDTree'
+import { snmpMessages } from './TestSNMPButton'
 
 type FileInfo = Pick<Mib, 'id' | 'filename'>
 
@@ -47,6 +50,32 @@ export function MIBBrowserCell({ rowData }: { rowData: FileInfo }) {
 
 type Result = { filename: string; module: MIBModule } | { error: string }
 
+function QueryFeedback({ result }: { result: QueryResult }) {
+  if (!result.success) {
+    const message =
+      result.error === 'oid'
+        ? 'This OID is unavailable on the device.'
+        : snmpMessages.get(result.error)
+    return (
+      <Banner type="danger">
+        {message ?? 'Unable to query this object. Reopen the MIB and try again.'}
+      </Banner>
+    )
+  }
+  const { results, truncated, elapsedMs } = result
+  const unavailable = results.filter((reading) => reading.error).length
+  return (
+    <Banner type={truncated || unavailable ? 'warning' : 'success'}>
+      {result.operation === 'get'
+        ? 'GET succeeded'
+        : `WALK returned ${results.length} instance${results.length === 1 ? '' : 's'}`}{' '}
+      ({elapsedMs} ms).
+      {unavailable > 0 && ` ${unavailable} unavailable.`}
+      {truncated && ' Results truncated.'}
+    </Banner>
+  )
+}
+
 const panelStyle = {
   overflow: 'auto',
   padding: 'var(--spacer-2)',
@@ -64,6 +93,48 @@ export function MIBBrowser({ id, filename, slug }: FileInfo & { slug: string }) 
   const [result, setResult] = useState<Result>()
   const [device, setDevice] = useState<DeviceOption>()
   const [selected, setSelected] = useState<MIBDefinition>()
+  const [query, setQuery] = useState<QueryResult | 'loading'>()
+  const pending = useRef<AbortController | null>(null)
+
+  function clearQuery() {
+    pending.current?.abort()
+    pending.current = null
+    setQuery(undefined)
+  }
+
+  async function run(definition: MIBDefinition, operation: 'get' | 'walk') {
+    if (!device || pending.current) return
+    const controller = new AbortController()
+    pending.current = controller
+    const { signal } = controller
+    setQuery('loading')
+    try {
+      const response = await fetch(`/api/devices/${encodeURIComponent(device.value)}/query-oid`, {
+        method: 'POST',
+        signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mibId: id,
+          objectName: definition.name,
+          oid: definition.oid,
+          operation,
+        }),
+      })
+      const data: QueryResult = await response.json()
+      if (data.success && (!response.ok || !Array.isArray(data.results))) throw new Error()
+      if (!signal.aborted) setQuery(data)
+    } catch {
+      if (!signal.aborted) setQuery({ success: false, error: 'network' })
+    } finally {
+      if (!signal.aborted) pending.current = null
+    }
+  }
+
+  function selectObject(definition: MIBDefinition) {
+    if (definition !== selected) clearQuery()
+    setSelected(definition)
+    if (queryOperation(definition) === 'get') void run(definition, 'get')
+  }
 
   useEffect(() => {
     const controller = new AbortController()
@@ -83,7 +154,10 @@ export function MIBBrowser({ id, filename, slug }: FileInfo & { slug: string }) 
         if (!signal.aborted) setResult({ error: 'Unable to load this MIB file.' })
       }
     })
-    return () => controller.abort()
+    return () => {
+      controller.abort()
+      pending.current?.abort()
+    }
   }, [id])
 
   const loaded = result && 'module' in result ? result : undefined
@@ -114,7 +188,15 @@ export function MIBBrowser({ id, filename, slug }: FileInfo & { slug: string }) 
             {!result && <Spinner loadingText="Loading MIB…" />}
             {result && 'error' in result && <Banner type="danger">{result.error}</Banner>}
           </div>
-          {loaded && <DeviceSelector value={device} onChange={setDevice} />}
+          {loaded && (
+            <DeviceSelector
+              value={device}
+              onChange={(next) => {
+                clearQuery()
+                setDevice(next)
+              }}
+            />
+          )}
         </div>
         {loaded && (
           <div
@@ -131,7 +213,7 @@ export function MIBBrowser({ id, filename, slug }: FileInfo & { slug: string }) 
               <OIDTree
                 definitions={loaded.module.definitions}
                 selected={selected}
-                onSelect={setSelected}
+                onSelect={selectObject}
               />
             </section>
             <section
@@ -140,6 +222,26 @@ export function MIBBrowser({ id, filename, slug }: FileInfo & { slug: string }) 
               style={panelStyle}
               tabIndex={0}
             >
+              {device && selected && queryOperation(selected) === 'walk' && (
+                <Button
+                  type="button"
+                  buttonStyle="secondary"
+                  margin={false}
+                  disabled={query === 'loading'}
+                  onClick={() => void run(selected, 'walk')}
+                >
+                  Walk
+                </Button>
+              )}
+              {query && (
+                <div role="status" style={{ marginBlockStart: 'var(--spacer-2)' }}>
+                  {query === 'loading' ? (
+                    <Spinner size="sm" loadingText="Querying device…" />
+                  ) : (
+                    <QueryFeedback result={query} />
+                  )}
+                </div>
+              )}
               <OIDDetails definition={selected} />
             </section>
           </div>

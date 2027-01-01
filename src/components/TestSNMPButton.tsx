@@ -14,7 +14,7 @@ import { useRef, useState } from 'react'
 
 import type { Device } from '../payload-types'
 
-const messages = new Map([
+export const snmpMessages = new Map([
   ['denied', 'Access denied.'],
   ['missing-device', 'Device not found.'],
   ['missing-credentials', 'Assign SNMP credentials and save the device first.'],
@@ -66,7 +66,8 @@ export function SNMPButton({ onRefresh }: Props) {
       const result = await response.json()
       if (!response.ok || result.success !== true) {
         toast.error(
-          messages.get(result.error) ?? (onRefresh ? 'SNMP refresh failed.' : 'SNMP test failed.'),
+          snmpMessages.get(result.error) ??
+            (onRefresh ? 'SNMP refresh failed.' : 'SNMP test failed.'),
         )
       } else if (onRefresh) {
         if (!result.systemInfo?.retrievedAt || !Number.isFinite(Date.parse(result.updatedAt))) {
@@ -78,7 +79,7 @@ export function SNMPButton({ onRefresh }: Props) {
       } else if (Number.isSafeInteger(result.elapsedMs) && result.elapsedMs >= 0) {
         toast.success(`SNMP connection successful (${result.elapsedMs} ms).`)
       } else {
-        toast.error(messages.get(result.error) ?? 'SNMP test failed.')
+        toast.error(snmpMessages.get(result.error) ?? 'SNMP test failed.')
       }
     } catch {
       toast.error(

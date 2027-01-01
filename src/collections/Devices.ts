@@ -3,6 +3,7 @@ import { extractID } from 'payload/shared'
 
 import { isAdminUser } from '../access/isAdminUser'
 import { testSNMPEndpoint } from '../snmp/connectivity'
+import { queryOIDEndpoint } from '../snmp/query'
 import {
   isSystemInfoSave,
   refreshSystemInfoEndpoint,
@@ -27,7 +28,7 @@ export const Devices: CollectionConfig = {
     group: 'Resources',
     useAsTitle: 'name',
   },
-  endpoints: [testSNMPEndpoint, refreshSystemInfoEndpoint],
+  endpoints: [testSNMPEndpoint, refreshSystemInfoEndpoint, queryOIDEndpoint],
   hooks: {
     beforeChange: [
       ({ data, operation, originalDoc }) => {

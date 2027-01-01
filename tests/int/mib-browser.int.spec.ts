@@ -119,10 +119,15 @@ it('loads only the open browser and discards closed or superseded requests', asy
       const options = dialog()!.querySelectorAll<HTMLElement>('[role=option]')
       await act(async () => options[index].click())
     }
+    vi.useFakeTimers()
     await choose(0)
     expect(dialog()?.textContent).toContain('First (192.0.2.1)')
     await choose(1)
     expect(dialog()?.textContent).toContain('Second (example.test)')
+    // Payload swaps the clear button for a debounced loading indicator.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(250)
+    })
     await act(async () => dialog()!.querySelector<HTMLButtonElement>('.clear-indicator')!.click())
     expect(dialog()?.textContent).toContain('Select a device')
     await choose(0)
@@ -190,6 +195,7 @@ it('loads only the open browser and discards closed or superseded requests', asy
   } finally {
     act(() => root.unmount())
     container.remove()
+    vi.useRealTimers()
   }
 })
 
@@ -282,4 +288,99 @@ it('pages device choices, debounces searches and ignores late or failed requests
     vi.useRealTimers()
   }
   expect(request.mock.calls.at(-1)?.[1]?.signal?.aborted).toBe(true)
+})
+
+it('queries only on a scalar click or Walk and ignores superseded responses', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('CSS', { escape: String })
+  const request = vi.fn<typeof fetch>()
+  vi.stubGlobal('fetch', request)
+  const scalar = { name: 'model', oid: '1.3.1', kind: 'scalar', access: 'read-only' }
+  const column = { name: 'outlet', oid: '1.3.2', kind: 'column', access: 'read-write' }
+  const mib = { name: 'EXAMPLE', definitions: [scalar, column] }
+  request.mockResolvedValueOnce(Response.json({ filename: 'demo.mib', module: mib }))
+  const devices = { docs: [{ id: 'ups', name: 'UPS', host: 'ups.example' }] }
+  request.mockResolvedValueOnce(Response.json(devices))
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createRoot(container)
+  const click = (name: string) =>
+    act(async () => {
+      Array.from(container.querySelectorAll('button'))
+        .find((b) => b.textContent === name)!
+        .click()
+    })
+  try {
+    await act(async () =>
+      root.render(
+        createElement(
+          ModalProvider,
+          null,
+          createElement(MIBBrowserCell, { rowData: { id: 'mib', filename: 'demo.mib' } }),
+          createElement(ModalContainer),
+        ),
+      ),
+    )
+    await click('Browse')
+    await click('model')
+    await act(async () => {
+      container
+        .querySelector('[role=combobox]')!
+        .dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+    })
+    await act(async () => container.querySelector<HTMLElement>('[role=option]')!.click())
+    expect(request).toHaveBeenCalledTimes(2)
+    let finish!: (value: Response) => void
+    request.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+    )
+    await click('model')
+    await click('model')
+    expect(container.textContent).toContain('Querying device')
+    expect(request).toHaveBeenCalledTimes(3)
+    const [url, init] = request.mock.calls[2]
+    expect(url).toBe('/api/devices/ups/query-oid')
+    expect(init?.method).toBe('POST')
+    expect(JSON.parse(String(init?.body))).toEqual({
+      mibId: 'mib',
+      objectName: 'model',
+      oid: scalar.oid,
+      operation: 'get',
+    })
+    await click('outlet')
+    expect(init?.signal?.aborted).toBe(true)
+    expect(request).toHaveBeenCalledTimes(3)
+    request.mockResolvedValueOnce(
+      Response.json({
+        success: true,
+        operation: 'walk',
+        results: [],
+        elapsedMs: 2,
+        truncated: true,
+      }),
+    )
+    await click('Walk')
+    expect(JSON.parse(String(request.mock.calls[3][1]?.body))).toEqual({
+      mibId: 'mib',
+      objectName: 'outlet',
+      oid: column.oid,
+      operation: 'walk',
+    })
+    await act(async () => finish(Response.json({ success: false, error: 'timeout' })))
+    expect(container.textContent).toContain('Results truncated')
+    expect(container.textContent).not.toContain('timed out')
+    request.mockResolvedValueOnce(Response.json({ success: false, error: 'oid' }, { status: 502 }))
+    await click('model')
+    expect(container.textContent).toContain('unavailable')
+    expect(container.textContent).not.toContain('Results truncated')
+    request.mockReturnValueOnce(new Promise(() => {}))
+    await click('model')
+    await act(async () => container.querySelector<HTMLButtonElement>('dialog button')!.click())
+    expect(request.mock.calls.at(-1)?.[1]?.signal?.aborted).toBe(true)
+  } finally {
+    act(() => root.unmount())
+    container.remove()
+  }
 })

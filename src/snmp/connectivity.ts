@@ -81,7 +81,10 @@ export async function testSNMPConnection(req: PayloadRequest, deviceId: string):
   }
 }
 
-export function savedDeviceID(req: PayloadRequest): string | Response {
+export function savedDeviceID(
+  req: PayloadRequest,
+  body: 'none' | 'json' = 'none',
+): string | Response {
   if (!isAdminUser({ req }) || req.headers.get('sec-fetch-site') === 'cross-site') {
     return Response.json({ success: false, error: 'denied' }, { status: 403 })
   }
@@ -90,9 +93,11 @@ export function savedDeviceID(req: PayloadRequest): string | Response {
     typeof id !== 'string' ||
     !id ||
     req.searchParams.size ||
-    req.headers.has('content-type') ||
-    Number(req.headers.get('content-length')) > 0 ||
-    req.headers.has('transfer-encoding')
+    (body === 'json'
+      ? req.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json'
+      : req.headers.has('content-type') ||
+        Number(req.headers.get('content-length')) > 0 ||
+        req.headers.has('transfer-encoding'))
   ) {
     return Response.json({ success: false, error: 'invalid-request' }, { status: 400 })
   }

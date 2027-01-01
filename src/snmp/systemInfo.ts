@@ -16,7 +16,7 @@ export type DeviceSystemInfo = {
   sysLocation: string | null
 }
 
-function text(value: SnmpResult['value']): string | null {
+export function snmpText(value: SnmpResult['value']): string | null {
   if (typeof value === 'string') return value
   return Buffer.isBuffer(value) && isUtf8(value) ? value.toString('utf8') : null
 }
@@ -43,15 +43,15 @@ export async function getDeviceSystemInfo(
   const objectID = read('sysObjectID')
   const ticks = read('sysUpTime')
   const info: DeviceSystemInfo = {
-    sysDescr: text(read('sysDescr')),
+    sysDescr: snmpText(read('sysDescr')),
     sysObjectID: typeof objectID === 'string' && validOid(objectID) ? objectID : null,
     sysUpTime:
       typeof ticks === 'number' && Number.isInteger(ticks) && ticks >= 0 && ticks <= 0xffffffff
         ? ticks
         : null,
-    sysContact: text(read('sysContact')),
-    sysName: text(read('sysName')),
-    sysLocation: text(read('sysLocation')),
+    sysContact: snmpText(read('sysContact')),
+    sysName: snmpText(read('sysName')),
+    sysLocation: snmpText(read('sysLocation')),
   }
   if (Object.values(info).every((value) => value === null)) {
     throw new Error('No valid SNMP system information returned')
