@@ -11,7 +11,7 @@ import {
   Tooltip,
   useModal,
 } from '@payloadcms/ui'
-import { useEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 
 import { measurementFromDefinition } from '../mib/measurement'
 import type { MIBDefinition, MIBModule } from '../mib/types'
@@ -68,7 +68,6 @@ function WalkButton({ disabled, onClick }: { disabled: boolean; onClick: () => v
       disabled={disabled}
       extraButtonProps={{
         'aria-description': walkTooltip,
-        style: { marginBlockStart: 'var(--spacer-2)' },
         onFocus: () => setShowTooltip(true),
         onBlur: () => setShowTooltip(false),
         onPointerEnter: () => setShowTooltip(true),
@@ -112,11 +111,22 @@ function QueryFeedback({ result }: { result: QueryResult }) {
   )
 }
 
-const panelStyle = {
-  overflow: 'auto',
-  padding: 'var(--spacer-2)',
+const panelBorder = {
   border: '1px solid var(--color-border)',
   borderRadius: 'var(--radius-medium)',
+}
+
+const muted = { color: 'var(--color-text-secondary)' }
+
+function DetailCard({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section aria-label={title} style={{ ...panelBorder, padding: 'var(--spacer-3)' }}>
+      <h3 className="card__title" style={{ marginBlockEnd: 'var(--spacer-2)' }}>
+        {title}
+      </h3>
+      {children}
+    </section>
+  )
 }
 
 // DialogModal has no style prop. Keep its large preset and native max-width on narrow screens.
@@ -207,6 +217,20 @@ export function MIBBrowser({ id: libraryID, filename, slug, onAdd }: BrowserProp
   const loaded = result && 'module' in result ? result : undefined
   const count = loaded?.module.definitions.length
   const measurement = selected && measurementFromDefinition(selected)
+  const operation = selected && queryOperation(selected)
+
+  let responseHint
+  if (!selected) {
+    responseHint = device
+      ? 'Select an OID to view the SNMP response.'
+      : 'Select an OID and a device to view the SNMP response.'
+  } else if (!operation) {
+    responseHint = 'This object does not support SNMP queries.'
+  } else if (!device) {
+    responseHint = 'Select a device to view the SNMP response.'
+  } else if (operation === 'get' && !query) {
+    responseHint = 'Select the OID again to query this device.'
+  }
 
   return (
     <DialogModal slug={slug} size="large">
@@ -255,61 +279,52 @@ export function MIBBrowser({ id: libraryID, filename, slug, onAdd }: BrowserProp
             />
           )}
         </div>
-        {!loaded && (
-          <div
-            role="status"
-            style={
-              onAdd
-                ? { minHeight: 'min(18rem, 40dvh)', display: 'grid', placeItems: 'center' }
-                : undefined
-            }
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(min(20rem, 100%), 1fr))',
+            gridAutoRows: 'minmax(0, 1fr)',
+            height: 'clamp(14rem, 100dvh - 11rem, 40rem)',
+            gap: 'var(--spacer-2)',
+            marginTop: 'var(--spacer-3)',
+          }}
+        >
+          <section
+            aria-label="OID tree"
+            style={{ ...panelBorder, padding: 'var(--spacer-2)', overflow: 'auto' }}
           >
-            {!id && (
-              <p style={{ color: 'var(--color-text-secondary)' }}>
-                Select a MIB file to browse its objects.
-              </p>
-            )}
-            {id && !result && <Spinner loadingText="Loading MIB…" />}
-            {result && 'error' in result && <Banner type="danger">{result.error}</Banner>}
-          </div>
-        )}
-        {loaded && (
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(min(20rem, 100%), 1fr))',
-              gridAutoRows: 'minmax(0, 1fr)',
-              height: 'clamp(14rem, 100dvh - 11rem, 40rem)',
-              gap: 'var(--spacer-2)',
-              marginTop: 'var(--spacer-3)',
-            }}
-          >
-            <section aria-label="OID tree" style={panelStyle}>
+            {loaded ? (
               <OIDTree
                 definitions={loaded.module.definitions}
                 selected={selected}
                 onSelect={selectObject}
               />
-            </section>
-            <section
-              key={selected?.name}
-              aria-label="Object details"
-              style={panelStyle}
-              tabIndex={0}
-            >
+            ) : (
+              <div role="status" style={{ display: 'grid', placeItems: 'center', height: '100%' }}>
+                {!id && <p style={muted}>Select a MIB file to browse its objects.</p>}
+                {id && !result && <Spinner loadingText="Loading MIB…" />}
+                {result && 'error' in result && <Banner type="danger">{result.error}</Banner>}
+              </div>
+            )}
+          </section>
+          <section
+            key={selected?.name}
+            aria-label="Object details"
+            style={{
+              overflow: 'auto',
+              display: 'grid',
+              gridTemplateColumns: 'minmax(0, 1fr)',
+              alignContent: 'start',
+              gap: 'var(--spacer-2)',
+            }}
+            tabIndex={0}
+          >
+            <DetailCard title="OID Information">
               <OIDDetails definition={selected} />
-              {measurement && (
-                <div style={{ marginBlockStart: 'var(--spacer-2)' }}>
-                  {onAdd ? (
-                    <Button type="button" margin={false} onClick={() => onAdd(measurement)}>
-                      Add Measurement
-                    </Button>
-                  ) : (
-                    <AddToProfile measurement={measurement} />
-                  )}
-                </div>
-              )}
-              {device && selected && queryOperation(selected) === 'walk' && (
+            </DetailCard>
+            <DetailCard title="SNMP Response">
+              {responseHint && <p style={muted}>{responseHint}</p>}
+              {device && selected && operation === 'walk' && (
                 <WalkButton
                   disabled={query === 'loading'}
                   onClick={() => void run(selected, 'walk')}
@@ -327,9 +342,24 @@ export function MIBBrowser({ id: libraryID, filename, slug, onAdd }: BrowserProp
               {selected && query && query !== 'loading' && (
                 <OIDResults definition={selected} result={query} />
               )}
-            </section>
-          </div>
-        )}
+            </DetailCard>
+            <DetailCard title="Monitoring Profile">
+              {!measurement ? (
+                <p style={muted}>
+                  {selected
+                    ? 'This object cannot be added as a measurement.'
+                    : 'Select an OID to create a measurement.'}
+                </p>
+              ) : onAdd ? (
+                <Button type="button" margin={false} onClick={() => onAdd(measurement)}>
+                  Add Measurement
+                </Button>
+              ) : (
+                <AddToProfile measurement={measurement} />
+              )}
+            </DetailCard>
+          </section>
+        </div>
       </DialogBody>
     </DialogModal>
   )

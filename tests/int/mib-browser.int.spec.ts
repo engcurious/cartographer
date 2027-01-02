@@ -59,8 +59,10 @@ it('loads only the open browser and discards closed or superseded requests', asy
     createElement(MIBBrowserCell, { rowData: { id, filename: id + '.my' } })
   const dialog = () => container.querySelector('dialog')
   const treePanel = () => dialog()!.querySelector('[aria-label="OID tree"]')!
-  const details = () => dialog()!.querySelector('[aria-label="Object details"]')!.textContent
-  const prompt = 'Select an object to view its details.'
+  const card = (title: string) =>
+    dialog()!.querySelector(`section[aria-label="${title}"]`)!.textContent
+  const details = () => card('OID Information')
+  const prompt = 'Select an OID to view its information.'
   const close = () => act(async () => dialog()!.querySelector('button')!.click())
   try {
     await act(async () =>
@@ -88,6 +90,12 @@ it('loads only the open browser and discards closed or superseded requests', asy
     expect(dialog()?.textContent).toContain('MIB Browser')
     expect(dialog()?.textContent).toContain('first.my')
     expect(dialog()?.textContent).toContain('Loading MIB')
+    expect(
+      Array.from(
+        dialog()!.querySelectorAll('[aria-label="Object details"] h3'),
+        (heading) => heading.textContent,
+      ),
+    ).toEqual(['OID Information', 'SNMP Response', 'Monitoring Profile'])
     await close()
     expect(dialog()).toBeNull()
     expect(request.mock.calls[0][1]?.signal?.aborted).toBe(true)
@@ -109,7 +117,9 @@ it('loads only the open browser and discards closed or superseded requests', asy
     expect(dialog()?.textContent).toContain('6 definitions')
     expect(dialog()?.textContent).not.toContain('typeOnly')
     expect(treePanel().querySelectorAll('code')).toHaveLength(3)
-    expect(details()).toBe(prompt)
+    expect(details()).toContain(prompt)
+    expect(card('SNMP Response')).toContain('Select an OID and a device to view the SNMP response.')
+    expect(card('Monitoring Profile')).toContain('Select an OID to create a measurement.')
     expect(request).toHaveBeenCalledTimes(3)
     const choose = async (index: number) => {
       const input = dialog()!.querySelector('[role=combobox]')!
@@ -122,6 +132,7 @@ it('loads only the open browser and discards closed or superseded requests', asy
     vi.useFakeTimers()
     await choose(0)
     expect(dialog()?.textContent).toContain('First (192.0.2.1)')
+    expect(card('SNMP Response')).toContain('Select an OID to view the SNMP response.')
     await choose(1)
     expect(dialog()?.textContent).toContain('Second (example.test)')
     // Payload swaps the clear button for a debounced loading indicator.
@@ -142,6 +153,8 @@ it('loads only the open browser and discards closed or superseded requests', asy
       expect(button.getAttribute('aria-pressed')).toBe('true')
     }
     selectObject('left')
+    expect(card('SNMP Response')).toContain('This object does not support SNMP queries.')
+    expect(card('Monitoring Profile')).toContain('This object cannot be added as a measurement.')
     expect(details()).toContain('Branch')
     expect(left.getAttribute('aria-expanded')).toBe('false')
     act(() => left.click())
@@ -184,12 +197,13 @@ it('loads only the open browser and discards closed or superseded requests', asy
     expect(dialog()?.textContent).toContain('Select a device')
     expect(treePanel().querySelector('input')?.value).toBe('')
     expect(treePanel().querySelectorAll('code')).toHaveLength(3)
-    expect(details()).toBe(prompt)
+    expect(details()).toContain(prompt)
     await close()
 
     await act(async () => second.click())
     expect(request).toHaveBeenCalledTimes(8)
     expect(dialog()?.textContent).toContain('MIB file not found.')
+    expect(details()).toContain(prompt)
     expect(dialog()?.textContent).not.toContain('SECOND-MIB')
     await close()
   } finally {
@@ -336,6 +350,11 @@ it('shows automatic GET and manual SNMP Walk below the metadata and ignores supe
     )
     await click('Browse')
     await click('model')
+    const response = () => panel().querySelector('[aria-label="SNMP Response"]')!
+    expect(response().textContent).toContain('Select a device to view the SNMP response.')
+    expect(panel().querySelector('[aria-label="Monitoring Profile"]')?.textContent).toContain(
+      'Add to Profile',
+    )
     await act(async () => {
       container
         .querySelector('[role=combobox]')!
@@ -412,7 +431,7 @@ it('shows automatic GET and manual SNMP Walk below the metadata and ignores supe
       ),
     )
     await click('model')
-    expect(panel().textContent).toMatch(/DescriptionDevice model.*unavailable/)
+    expect(response().textContent).toContain('unavailable')
     expect(container.textContent).toContain('Unavailable')
     expect(container.textContent).toContain(scalar.oid + '.0')
     expect(container.textContent).not.toContain('Results truncated')
@@ -446,7 +465,7 @@ it('shows automatic GET and manual SNMP Walk below the metadata and ignores supe
     expect(panel().textContent).toMatch(
       /DescriptionOutlet state.*SNMP Walk.*WALK returned 1 instance.*outlet\.1.*42/,
     )
-    expect(panel().querySelector('table')).not.toBeNull()
+    expect(response().querySelector('table')).not.toBeNull()
     request.mockReturnValueOnce(new Promise(() => {}))
     await click('model')
     await act(async () => container.querySelector<HTMLButtonElement>('dialog button')!.click())

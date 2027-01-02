@@ -19,9 +19,7 @@ function intervals(values: MIBDefinition['ranges']) {
 export function OIDDetails({ definition }: { definition?: MIBDefinition }) {
   if (!definition) {
     return (
-      <p style={{ padding: 'var(--spacer-2)', color: 'var(--color-text-secondary)' }}>
-        Select an object to view its details.
-      </p>
+      <p style={{ color: 'var(--color-text-secondary)' }}>Select an OID to view its information.</p>
     )
   }
 

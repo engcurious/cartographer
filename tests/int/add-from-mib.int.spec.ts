@@ -92,6 +92,22 @@ async function choose(index: number, response = Promise.resolve(browse())) {
   await act(async () => container.querySelectorAll<HTMLElement>('[role=option]')[index].click())
 }
 
+it('keeps the cards visible before selecting a file and offers the editor action without a device', async () => {
+  const cards = () => container.querySelectorAll('[aria-label="Object details"] > section')
+  expect(Array.from(cards(), (card) => card.querySelector('h3')?.textContent)).toEqual([
+    'OID Information',
+    'SNMP Response',
+    'Monitoring Profile',
+  ])
+  await choose(0)
+  await click('sysUpTime')
+  expect(cards()[0].textContent).toContain('1.3.1')
+  expect(cards()[1].textContent).toContain('Select a device to view the SNMP response.')
+  expect(cards()[2].querySelector('button')?.textContent).toBe('Add Measurement')
+  expect(container.textContent).not.toContain('Add to Profile')
+  expect(request).toHaveBeenCalledTimes(2)
+})
+
 it('appends a scalar then a column while preserving existing IDs, metadata and unsaved edits', async () => {
   let state: FormState = {
     name: { value: 'Unsaved profile' },
