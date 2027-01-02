@@ -1,12 +1,6 @@
 import { isUtf8 } from 'node:buffer'
 import { resolve } from 'node:path'
-import {
-  type CollectionConfig,
-  type Field,
-  type File,
-  type PayloadRequest,
-  ValidationError,
-} from 'payload'
+import { type CollectionConfig, type File, type PayloadRequest, ValidationError } from 'payload'
 
 import { isAdminUser } from '../access/isAdminUser'
 import { browseMIBEndpoint } from '../mib/browse'
@@ -82,10 +76,7 @@ async function validateMIB(
   }
 }
 
-const dimensions: Field[] = [
-  { name: 'width', type: 'number', admin: { disabled: { column: true } } },
-  { name: 'height', type: 'number', admin: { disabled: { column: true } } },
-]
+const hideColumn = { disabled: { column: true } }
 
 export const MIBs: CollectionConfig = {
   slug: 'mibs',
@@ -156,7 +147,12 @@ export const MIBs: CollectionConfig = {
     },
     { name: 'description', type: 'textarea' },
     { name: 'notes', type: 'textarea' },
-    ...dimensions,
-    { name: 'original', type: 'group', fields: dimensions },
+    { name: 'url', type: 'text', admin: hideColumn },
+    { name: 'thumbnailURL', type: 'text', admin: hideColumn },
+    { name: 'mimeType', type: 'text', admin: hideColumn },
+    { name: 'width', type: 'number', admin: hideColumn },
+    { name: 'height', type: 'number', admin: hideColumn },
+    // Payload supplies the original file fields when merging upload configuration.
+    { name: 'original', type: 'group', admin: hideColumn, fields: [] },
   ],
 }
