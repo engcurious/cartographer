@@ -1,6 +1,12 @@
 import { isUtf8 } from 'node:buffer'
 import { resolve } from 'node:path'
-import { type CollectionConfig, type File, type PayloadRequest, ValidationError } from 'payload'
+import {
+  type CollectionConfig,
+  type Field,
+  type File,
+  type PayloadRequest,
+  ValidationError,
+} from 'payload'
 
 import { isAdminUser } from '../access/isAdminUser'
 import { browseMIBEndpoint } from '../mib/browse'
@@ -76,6 +82,11 @@ async function validateMIB(
   }
 }
 
+const dimensions: Field[] = [
+  { name: 'width', type: 'number', admin: { disabled: { column: true } } },
+  { name: 'height', type: 'number', admin: { disabled: { column: true } } },
+]
+
 export const MIBs: CollectionConfig = {
   slug: 'mibs',
   labels: { singular: 'MIB', plural: 'MIB Library' },
@@ -84,7 +95,7 @@ export const MIBs: CollectionConfig = {
     hidden: ({ user }) => user?.role !== 'admin',
     useAsTitle: 'filename',
     defaultDocumentLayout: 'table',
-    defaultColumns: ['filename', 'browse', 'description', 'notes', 'updatedAt'],
+    defaultColumns: ['filename', 'description', 'filesize', 'createdBy', 'updatedAt', 'browse'],
   },
   access: {
     create: isAdminUser,
@@ -96,6 +107,7 @@ export const MIBs: CollectionConfig = {
   disableDuplicate: true,
   versions: false,
   upload: {
+    displayPreview: false,
     pasteURL: false,
     focalPoint: false,
     modifyResponseHeaders: ({ headers }) => {
@@ -144,5 +156,7 @@ export const MIBs: CollectionConfig = {
     },
     { name: 'description', type: 'textarea' },
     { name: 'notes', type: 'textarea' },
+    ...dimensions,
+    { name: 'original', type: 'group', fields: dimensions },
   ],
 }
