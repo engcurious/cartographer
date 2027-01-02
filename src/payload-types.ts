@@ -403,6 +403,7 @@ export interface Device {
   description?: string | null;
   notes?: string | null;
   snmpCredential?: (string | null) | SnmpCredential;
+  monitoringProfiles?: (string | MonitoringProfile)[] | null;
   monitoringEnabled?: boolean | null;
   systemInfo?: {
     sysName?: string | null;
@@ -473,45 +474,6 @@ export interface SnmpCredential {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
- * via the `definition` "mibs".
- */
-export interface Mib {
-  id: string;
-  description?: string | null;
-  notes?: string | null;
-  createdBy?: {
-    relationTo: 'users';
-    value: string | User;
-  } | null;
-  updatedBy?: {
-    relationTo: 'users';
-    value: string | User;
-  } | null;
-  updatedAt: string;
-  createdAt: string;
-  url?: string | null;
-  thumbnailURL?: string | null;
-  filename?: string | null;
-  mimeType?: string | null;
-  filesize?: number | null;
-  width?: number | null;
-  height?: number | null;
-  _stored?: boolean | null;
-  _transforms?: UploadTransforms;
-  original?: {
-    filename?: string | null;
-    url?: string | null;
-    mimeType?: string | null;
-    filesize?: number | null;
-    width?: number | null;
-    height?: number | null;
-    prefix?: string | null;
-    _objectKey?: string | null;
-    _stored?: boolean | null;
-  };
-}
-/**
- * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "monitoring-profiles".
  */
 export interface MonitoringProfile {
@@ -556,6 +518,45 @@ export interface MonitoringProfile {
   } | null;
   updatedAt: string;
   createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "mibs".
+ */
+export interface Mib {
+  id: string;
+  description?: string | null;
+  notes?: string | null;
+  createdBy?: {
+    relationTo: 'users';
+    value: string | User;
+  } | null;
+  updatedBy?: {
+    relationTo: 'users';
+    value: string | User;
+  } | null;
+  updatedAt: string;
+  createdAt: string;
+  url?: string | null;
+  thumbnailURL?: string | null;
+  filename?: string | null;
+  mimeType?: string | null;
+  filesize?: number | null;
+  width?: number | null;
+  height?: number | null;
+  _stored?: boolean | null;
+  _transforms?: UploadTransforms;
+  original?: {
+    filename?: string | null;
+    url?: string | null;
+    mimeType?: string | null;
+    filesize?: number | null;
+    width?: number | null;
+    height?: number | null;
+    prefix?: string | null;
+    _objectKey?: string | null;
+    _stored?: boolean | null;
+  };
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
@@ -789,6 +790,7 @@ export interface DevicesSelect<T extends boolean = true> {
   description?: T;
   notes?: T;
   snmpCredential?: T;
+  monitoringProfiles?: T;
   monitoringEnabled?: T;
   systemInfo?:
     | T

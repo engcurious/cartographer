@@ -100,6 +100,74 @@ it('denies all profile operations to regular users and anonymous callers', async
   }
 })
 
+it('shares profiles across devices independently of monitoring and credentials', async () => {
+  const profiles = { ...options, user: admin }
+  const power = await payload.create({
+    ...profiles,
+    data: { name: 'CyberPower PDU', measurements: [uptime] },
+  })
+  const health = await payload.create({ ...profiles, data: { name: 'System Health' } })
+  const devices = { ...profiles, collection: 'devices' } as const
+  const first = await payload.create({ ...devices, data: { name: 'PDU', host: '192.0.2.1' } })
+  const device = { ...devices, id: first.id }
+  expect((await payload.findByID(device)).monitoringProfiles).toEqual([])
+
+  await payload.update({ ...device, data: { monitoringProfiles: [power.id] } })
+  expect(await payload.findByID(device)).toMatchObject({
+    monitoringProfiles: [power.id],
+    monitoringEnabled: false,
+    snmpCredential: null,
+  })
+  const both = [power.id, health.id]
+  await payload.update({ ...device, data: { monitoringProfiles: both, monitoringEnabled: true } })
+  expect(await payload.findByID(device)).toMatchObject({
+    monitoringProfiles: both,
+    monitoringEnabled: true,
+  })
+  await payload.update({ ...device, data: { monitoringEnabled: false } })
+  expect((await payload.findByID(device)).monitoringProfiles).toEqual(both)
+
+  const second = await payload.create({
+    ...devices,
+    data: { name: 'Switch', host: '192.0.2.2', monitoringProfiles: [health.id] },
+  })
+  await payload.update({ ...device, data: { monitoringProfiles: [health.id] } })
+  expect((await payload.findByID(device)).monitoringProfiles).toEqual([health.id])
+  await payload.update({ ...device, data: { monitoringProfiles: [], monitoringEnabled: true } })
+  expect(await payload.findByID(device)).toMatchObject({
+    monitoringProfiles: [],
+    monitoringEnabled: true,
+  })
+  expect((await payload.findByID({ ...devices, id: second.id })).monitoringProfiles).toEqual([
+    health.id,
+  ])
+  expect(await payload.findByID({ ...profiles, id: power.id })).toEqual(power)
+})
+
+it('rejects duplicate assignments and hides assignments from non-administrators', async () => {
+  const profile = await payload.create({ ...options, user: admin, data: { name: 'Restricted' } })
+  const devices = { collection: 'devices', user: admin, overrideAccess: false } as const
+  const data = { name: 'Router', host: '192.0.2.3', monitoringProfiles: [profile.id] }
+  const { id } = await payload.create({ ...devices, data })
+  const duplicate = { monitoringProfiles: [profile.id, profile.id] }
+  await expect(payload.update({ ...devices, id, data: duplicate })).rejects.toMatchObject({
+    name: 'ValidationError',
+    data: { errors: [{ path: 'monitoringProfiles' }] },
+  })
+  for (const user of [regular, null]) {
+    const access = { ...devices, user }
+    await expect(payload.create({ ...access, data })).rejects.toMatchObject({ status: 403 })
+    await expect(
+      payload.update({ ...access, id, data: { monitoringProfiles: [] } }),
+    ).rejects.toMatchObject({ status: 403 })
+  }
+  for (const depth of [0, 2]) {
+    const visible = await payload.findByID({ ...devices, id, user: regular, depth })
+    expect(visible).not.toHaveProperty('monitoringProfiles')
+  }
+  expect((await payload.findByID({ ...devices, id })).monitoringProfiles).toEqual([profile.id])
+})
+
 it('searches names and descriptions with native filtering, sorting and pagination', async () => {
   const access = { ...options, user: admin }
   for (const data of [

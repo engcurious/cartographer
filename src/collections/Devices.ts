@@ -1,5 +1,5 @@
 import type { CollectionConfig } from 'payload'
-import { extractID } from 'payload/shared'
+import { extractID, relationship } from 'payload/shared'
 
 import { isAdminUser } from '../access/isAdminUser'
 import { testSNMPEndpoint } from '../snmp/connectivity'
@@ -129,6 +129,27 @@ export const Devices: CollectionConfig = {
         // GraphQL resolves relationships independently of maxDepth.
         read: (args) => isAdminUser(args) && args.req.payloadAPI !== 'GraphQL',
         update: isAdminUser,
+      },
+    },
+    {
+      name: 'monitoringProfiles',
+      label: 'Monitoring Profiles',
+      type: 'relationship',
+      relationTo: 'monitoring-profiles',
+      hasMany: true,
+      required: false,
+      maxDepth: 0,
+      access: {
+        create: isAdminUser,
+        read: isAdminUser,
+        update: isAdminUser,
+      },
+      admin: { allowCreate: false, allowEdit: false },
+      validate: (value, options) => {
+        if (Array.isArray(value) && new Set<unknown>(value).size !== value.length) {
+          return 'Select each monitoring profile only once.'
+        }
+        return relationship(value, options)
       },
     },
     {

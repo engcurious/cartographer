@@ -215,6 +215,27 @@ describe('automatic SNMP system information', () => {
     expect(get).toHaveBeenCalledTimes(5)
   })
 
+  it('keeps the saved snapshot without querying SNMP when profile assignments change', async () => {
+    const profile = await payload.create({
+      collection: 'monitoring-profiles',
+      req: admin,
+      overrideAccess: false,
+      data: { name: 'System Health' },
+    })
+    const doc = await create()
+    get.mockClear()
+    for (const monitoringProfiles of [[profile.id], []]) {
+      await update(doc.id, { monitoringProfiles })
+      expect(await read(doc.id)).toMatchObject({
+        ...manual,
+        snmpCredential: first,
+        systemInfo: doc.systemInfo,
+        monitoringProfiles,
+      })
+    }
+    expect(get).not.toHaveBeenCalled()
+  })
+
   it('replaces stale values with null while preserving empty strings and zero ticks', async () => {
     const doc = await create()
     get.mockResolvedValueOnce([
