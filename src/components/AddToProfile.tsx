@@ -9,14 +9,17 @@ import {
   TextInput,
   toast,
 } from '@payloadcms/ui'
+import { NumberInput } from '@payloadcms/ui/fields/Number'
 import type { OptionObject } from 'payload'
 import { useState } from 'react'
 
-import { metricTypeOptions, operationOptions } from '../mib/measurement'
+import { isNumericMetric, metricTypeOptions, operationOptions } from '../mib/measurement'
 import type { MonitoringProfile } from '../payload-types'
 import { ProfileSelector, type BrowserOption } from './DeviceSelector'
 
 type Measurement = NonNullable<MonitoringProfile['measurements']>[number]
+
+const conversionField = { flex: '1 1 8rem', minWidth: 0 }
 
 const pair = {
   display: 'grid',
@@ -81,19 +84,34 @@ export function AddToProfile({ measurement }: { measurement: Measurement }) {
     )
   }
 
-  const input = (path: 'name' | 'metricName' | 'oid', label: string) => {
+  const input = (path: 'name' | 'metricName' | 'oid' | 'unit', label: string) => {
     return (
       <TextInput
         path={path}
         label={label}
-        required
+        required={path !== 'unit'}
+        style={path === 'unit' ? conversionField : undefined}
         hasMany={false}
-        value={draft[path]}
+        value={draft[path] ?? ''}
         readOnly={saving}
         onChange={(e) => setDraft({ ...draft, [path]: e.target.value })}
       />
     )
   }
+
+  const number = (path: 'multiplier' | 'offset', label: string) => (
+    <NumberInput
+      style={conversionField}
+      path={path}
+      label={label}
+      hasMany={false}
+      value={draft[path]}
+      readOnly={saving}
+      onChange={(e) =>
+        setDraft({ ...draft, [path]: e.target.value === '' ? null : e.target.valueAsNumber })
+      }
+    />
+  )
 
   const select = (path: 'operation' | 'metricType', label: string, options: OptionObject[]) => (
     <SelectInput
@@ -116,6 +134,7 @@ export function AddToProfile({ measurement }: { measurement: Measurement }) {
   return (
     <form
       ref={reveal}
+      noValidate
       aria-label="Add to Profile"
       style={{ display: 'grid', gap: 'var(--spacer-2)', scrollMarginBlock: 'var(--spacer-2)' }}
       onSubmit={(event) => {
@@ -133,6 +152,13 @@ export function AddToProfile({ measurement }: { measurement: Measurement }) {
         {select('operation', 'Operation', operationOptions)}
         {select('metricType', 'Metric Type', metricTypeOptions)}
       </div>
+      {isNumericMetric(draft.metricType) && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--spacer-2)' }}>
+          {number('multiplier', 'Multiplier')}
+          {draft.metricType === 'gauge' && number('offset', 'Offset')}
+          {input('unit', 'Unit')}
+        </div>
+      )}
       <TextareaInput
         path="description"
         label="Description"

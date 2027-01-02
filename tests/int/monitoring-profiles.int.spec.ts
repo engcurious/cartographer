@@ -169,6 +169,41 @@ it('stores all four types in a dedicated column for either operation', async () 
   )
 })
 
+it('stores conversion settings in dedicated columns and resets hidden values on type changes', async () => {
+  const access = { ...options, user: admin }
+  const gauge = { ...uptime, multiplier: -0.125, offset: 2.5, unit: '°C' }
+  const { id, measurements } = await payload.create({
+    ...access,
+    data: { name: 'Conversions', measurements: [gauge, traffic] },
+  })
+  const { rows } = await payload.db.drizzle.$client.execute({
+    sql: 'SELECT multiplier, offset, unit FROM monitoring_profiles_measurements WHERE _parent_id = ? ORDER BY _order',
+    args: [id],
+  })
+  expect(rows).toEqual([
+    { multiplier: -0.125, offset: 2.5, unit: '°C' },
+    { multiplier: 1, offset: 0, unit: null },
+  ])
+  const [first] = measurements!
+  const document = { ...access, id }
+  const counter = {
+    ...first,
+    offset: Infinity,
+    metricType: 'counter' as const,
+    multiplier: 0.001,
+    unit: 'bytes',
+  }
+  await payload.update({ ...document, data: { measurements: [counter] } })
+  expect((await payload.findByID(document)).measurements).toEqual([{ ...counter, offset: 0 }])
+  for (const metricType of ['DisplayString', 'OctetString'] as const) {
+    const row = { ...first, metricType, multiplier: 0, offset: Infinity }
+    await payload.update({ ...document, data: { measurements: [row] } })
+    expect((await payload.findByID(document)).measurements).toEqual([
+      { ...row, multiplier: 1, offset: 0, unit: null },
+    ])
+  }
+})
+
 it('allows metric name reuse across profiles but rejects duplicates even on disabled rows', async () => {
   const access = { ...options, user: admin }
   const data = { name: 'Primary', measurements: [uptime] }
@@ -203,7 +238,14 @@ it.each([
   ['metricType', ''],
   ['metricType', 'Counter'],
   ['metricType', 'string'],
-])('rejects invalid measurement %s %j', async (field, value) => {
+  ['multiplier', 0],
+  ['multiplier', '1e999'],
+  ['multiplier', Infinity],
+  ['multiplier', NaN],
+  ['offset', 'invalid'],
+  ['offset', -Infinity],
+  ['offset', NaN],
+])('rejects invalid measurement %s %s', async (field, value) => {
   const measurements = [{ ...uptime, [field]: value }]
   await expect(
     payload.create({ ...options, user: admin, data: { name: randomUUID(), measurements } }),
@@ -231,7 +273,13 @@ it('defaults to enabled GET and gauge over REST and rejects incomplete rows', as
   const { name, metricName, oid } = uptime
   const response = await create({ name, metricName, oid })
   expect(response.status).toBe(201)
-  expect((await response.json()).doc.measurements).toMatchObject([{ ...uptime, enabled: true }])
+  expect((await response.json()).doc.measurements).toMatchObject([
+    { ...uptime, enabled: true, multiplier: 1, offset: 0, unit: null },
+  ])
+  const custom = await create({ name, metricName, oid, multiplier: -2, offset: 1.5, unit: '%' })
+  expect((await custom.json()).doc.measurements).toMatchObject([
+    { metricType: 'gauge', multiplier: -2, offset: 1.5, unit: '%' },
+  ])
   const invalid = await create({})
   expect(invalid.status).toBe(400)
   expect((await invalid.json()).errors[0].data.errors).toEqual(
@@ -306,7 +354,13 @@ it('appends one reviewed row to the latest profile and keeps all other fields an
   const data = { name: 'Power', notes: 'Private', description: 'Rack' }
   const { id } = await payload.create({ ...options, user: admin, data })
   const document = { ...options, user: admin, id }
-  const first = { ...uptime, mibMetadata: { module: 'SYSTEM', name: 'sysUpTime' } }
+  const first = {
+    ...uptime,
+    multiplier: 0.01,
+    offset: -0.5,
+    unit: 's',
+    mibMetadata: { module: 'SYSTEM', name: 'sysUpTime' },
+  }
   const response = await append(id, first, token)
   expect(response.status).toBe(200)
   expect(await response.json()).toEqual({ name: data.name })
@@ -338,6 +392,9 @@ it('appends one reviewed row to the latest profile and keeps all other fields an
   expect(after.measurements![2].id).not.toBe(saved.measurements![0].id)
   const invalid = await append(id, { ...reviewed, metricName: 'other', metricType: 'wrong' }, token)
   expect(invalid.status).toBe(400)
+  const negative = await append(id, { ...traffic, metricName: 'extra', multiplier: -0.1 }, token)
+  expect(negative.status).toBe(400)
+  expect((await negative.json()).errors[0].data.errors[0].message).toContain('positive')
   const duplicate = await append(id, reviewed, token)
   expect(duplicate.status).toBe(400)
   expect((await duplicate.json()).errors[0].data.errors[0].message).toContain('already used')

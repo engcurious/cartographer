@@ -18,6 +18,10 @@ export const metricTypeOptions = [
   { label: 'OctetString', value: 'OctetString' },
 ]
 
+export function isNumericMetric(metricType: Measurement['metricType']) {
+  return metricType === 'gauge' || metricType === 'counter'
+}
+
 const metricTypes = new Map<string, Measurement['metricType']>([
   ['INTEGER', 'gauge'],
   ['Integer', 'gauge'],
@@ -77,6 +81,9 @@ export function measurementFromDefinition(definition: MIBDefinition) {
     oid: operation === 'get' ? oid + '.0' : oid,
     operation,
     metricType: metricTypeFromDefinition(definition),
+    multiplier: 1,
+    offset: 0,
+    unit: definition.units ?? null,
     ...(description && { description }),
     enabled: true,
     mibMetadata,

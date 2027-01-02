@@ -23,6 +23,9 @@ it('appends the scalar instance only to the measurement and omits missing metada
     oid: scalar.oid + '.0',
     operation: 'get',
     metricType: 'gauge',
+    multiplier: 1,
+    offset: 0,
+    unit: null,
     description,
     enabled: true,
     mibMetadata: {
@@ -64,6 +67,9 @@ it('keeps a column OID and copies normalized metadata independently of its sourc
     oid: metadata.oid,
     operation: 'walk',
     metricType: 'gauge',
+    multiplier: 1,
+    offset: 0,
+    unit: 'states',
     enabled: true,
     mibMetadata: metadata,
   })

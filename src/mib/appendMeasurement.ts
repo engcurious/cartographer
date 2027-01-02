@@ -16,16 +16,18 @@ export const appendMeasurement: Endpoint = {
     if (typeof id !== 'string' || !row || typeof row !== 'object' || Array.isArray(row)) {
       throw new APIError('Expected a monitoring profile ID and one measurement.', 400)
     }
-    const { name, metricName, oid, operation, metricType, description, enabled, mibMetadata } = row
     const measurement = {
-      name,
-      metricName,
-      oid,
-      operation,
-      metricType,
-      description,
-      enabled,
-      mibMetadata,
+      name: row.name,
+      metricName: row.metricName,
+      oid: row.oid,
+      operation: row.operation,
+      metricType: row.metricType,
+      multiplier: row.multiplier,
+      offset: row.offset,
+      unit: row.unit,
+      description: row.description,
+      enabled: row.enabled,
+      mibMetadata: row.mibMetadata,
     }
     const options = {
       collection: 'monitoring-profiles',

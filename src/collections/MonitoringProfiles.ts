@@ -3,7 +3,12 @@ import { text } from 'payload/shared'
 
 import { isAdminUser } from '../access/isAdminUser'
 import { appendMeasurement } from '../mib/appendMeasurement'
-import { metricNamePattern, metricTypeOptions, operationOptions } from '../mib/measurement'
+import {
+  isNumericMetric,
+  metricNamePattern,
+  metricTypeOptions,
+  operationOptions,
+} from '../mib/measurement'
 import { validNumericOid } from '../snmp/oids'
 
 const nameField: TextField = {
@@ -47,6 +52,23 @@ export const MonitoringProfiles: CollectionConfig = {
           RowLabel: '/components/MeasurementRowLabel#MeasurementRowLabel',
           afterInput: ['/components/AddFromMIB#AddFromMIB'],
         },
+      },
+      hooks: {
+        beforeChange: [
+          ({ value }) => {
+            if (!Array.isArray(value)) return value
+            // Hidden fields can still be submitted when a measurement changes type.
+            for (const row of value) {
+              if (!row || typeof row !== 'object') continue
+              if (row.metricType !== 'gauge') row.offset = 0
+              if (!isNumericMetric(row.metricType)) {
+                row.multiplier = 1
+                row.unit = null
+              }
+            }
+            return value
+          },
+        ],
       },
       validate: (rows) => {
         if (!Array.isArray(rows)) return true
@@ -108,6 +130,40 @@ export const MonitoringProfiles: CollectionConfig = {
               defaultValue: 'gauge',
               options: metricTypeOptions,
             },
+          ],
+        },
+        {
+          type: 'row',
+          admin: { condition: (_, { metricType }) => isNumericMetric(metricType) },
+          fields: [
+            {
+              name: 'multiplier',
+              type: 'number',
+              hasMany: false,
+              defaultValue: 1,
+              validate: (value, { siblingData }) => {
+                if (typeof value !== 'number' || !Number.isFinite(value) || value === 0) {
+                  return 'Enter a finite, non-zero multiplier.'
+                }
+                if (
+                  value < 0 &&
+                  'metricType' in siblingData &&
+                  siblingData.metricType === 'counter'
+                ) {
+                  return 'Counter multipliers must be positive.'
+                }
+                return true
+              },
+            },
+            {
+              name: 'offset',
+              type: 'number',
+              hasMany: false,
+              defaultValue: 0,
+              admin: { condition: (_, { metricType }) => metricType === 'gauge' },
+              validate: (value) => Number.isFinite(value) || 'Enter a finite offset.',
+            },
+            { name: 'unit', type: 'text' },
           ],
         },
         { name: 'description', type: 'textarea' },

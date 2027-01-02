@@ -520,12 +520,18 @@ it('reviews one standalone measurement without a device, cancels and retries a f
     await click('sysUpTime')
     await click('Add to Profile')
     expect(field('oid').value).toBe('1.3.1.0')
+    expect(field('multiplier').value).toBe('1')
+    expect(field('offset').value).toBe('0')
+    expect(field('unit').value).toBe('')
     expect(button('Add Measurement')!.disabled).toBe(true)
     await click('Cancel')
     expect(request).toHaveBeenCalledTimes(1)
     await click('portState')
     await click('Add to Profile')
     expect(container.querySelector('form')?.textContent).toContain('Counter')
+    expect(field('multiplier').value).toBe('1')
+    expect(field('offset')).toBeNull()
+    expect(field('unit')).toBeTruthy()
     const type = container.querySelector<HTMLInputElement>('form [aria-label="Metric Type"]')!
     await act(async () => {
       type.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
@@ -534,6 +540,9 @@ it('reviews one standalone measurement without a device, cancels and retries a f
       (item) => item.textContent === 'OctetString',
     )
     await act(async () => override!.click())
+    expect(field('multiplier')).toBeNull()
+    expect(field('offset')).toBeNull()
+    expect(field('unit')).toBeNull()
     const select = container.querySelector<HTMLInputElement>('form [role=combobox]')!
     request.mockResolvedValueOnce(Response.json({ docs: [{ id: 'core', name: 'Core switches' }] }))
     await act(async () => {
