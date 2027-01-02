@@ -81,7 +81,7 @@ export async function testSNMPConnection(req: PayloadRequest, deviceId: string):
   }
 }
 
-export function savedDeviceID(
+export function savedDocumentID(
   req: PayloadRequest,
   body: 'none' | 'json' = 'none',
 ): string | Response {
@@ -108,7 +108,7 @@ export const testSNMPEndpoint: Endpoint = {
   method: 'post',
   path: '/:id/test-snmp',
   handler: async (req) => {
-    const id = savedDeviceID(req)
+    const id = savedDocumentID(req)
     if (typeof id !== 'string') return id
     const result = await testSNMPConnection(req, id)
     return Response.json(result, { status: result.success ? 200 : snmpStatus[result.error] })

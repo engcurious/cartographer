@@ -3,7 +3,7 @@ import { extractID } from 'payload/shared'
 
 import { isAdminUser } from '../access/isAdminUser'
 import type { Device } from '../payload-types'
-import { savedDeviceID, snmpFailure, snmpStatus } from './connectivity'
+import { savedDocumentID, snmpFailure, snmpStatus } from './connectivity'
 import { getDeviceSystemInfo, type DeviceSystemInfo } from './systemInfo'
 
 const saveToken = Symbol('systemInfoSave')
@@ -80,7 +80,7 @@ export const refreshSystemInfoEndpoint: Endpoint = {
   method: 'post',
   path: '/:id/refresh-system-info',
   handler: async (req) => {
-    const id = savedDeviceID(req)
+    const id = savedDocumentID(req)
     if (typeof id !== 'string') return id
     const result = await saveDeviceSystemInfo(req, id)
     return Response.json(result, { status: result.success ? 200 : status[result.error] })

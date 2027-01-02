@@ -10,6 +10,7 @@ import {
   operationOptions,
 } from '../mib/measurement'
 import { validNumericOid } from '../snmp/oids'
+import { testProfileEndpoint } from '../snmp/testProfile'
 
 const nameField: TextField = {
   name: 'name',
@@ -39,7 +40,7 @@ export const MonitoringProfiles: CollectionConfig = {
     delete: isAdminUser,
   },
   versions: false,
-  endpoints: [appendMeasurement],
+  endpoints: [appendMeasurement, testProfileEndpoint],
   fields: [
     { ...nameField, unique: true },
     { name: 'description', type: 'textarea' },

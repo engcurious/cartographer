@@ -8,6 +8,7 @@ import snmp from 'net-snmp'
 import { getPayload, handleEndpoints, type Payload } from 'payload'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { MonitoringProfile } from '@/payload-types'
 import { queryOperation } from '@/snmp/oids'
 
 const lookup = vi.hoisted(() => vi.fn())
@@ -53,12 +54,16 @@ function post(
   query = '',
   endpoint = 'test-snmp',
 ) {
+  return request(`devices/${deviceId}/${endpoint}${query}`, token, init)
+}
+
+function request(path: string, token: string, init: RequestInit) {
   const headers = new Headers(init.headers)
   if (token) headers.set('Cookie', `${payload.config.cookiePrefix}-token=${token}`)
   return handleEndpoints({
     config: payload.config,
     payloadInstanceCacheKey: key,
-    request: new Request(`http://localhost/api/devices/${deviceId}/${endpoint}${query}`, {
+    request: new Request(`http://localhost/api/${path}`, {
       method: 'POST',
       ...init,
       headers,
@@ -529,5 +534,355 @@ describe('POST /api/devices/:id/query-oid', () => {
     const response = await query({ mibId, ...column })
     expect(response.status).toBe(status)
     expect(await response.json()).toEqual({ success: false, error: code })
+  })
+})
+
+describe('POST /api/monitoring-profiles/:id/test', () => {
+  const collection = 'monitoring-profiles'
+  const voltage = {
+    name: 'Voltage',
+    metricName: 'voltage',
+    oid: '1.3.6.1.4.1.42.1.7',
+    operation: 'get',
+    metricType: 'gauge',
+    multiplier: 0.1,
+    offset: -5,
+    unit: 'V',
+  } as const
+  const traffic = {
+    name: 'Traffic',
+    metricName: 'traffic',
+    oid: '1.3.6.1.2.1.31.1.1.1.6',
+    operation: 'walk',
+    metricType: 'counter',
+    multiplier: 0.001,
+    unit: 'kB',
+  } as const
+
+  function profile(measurements: MonitoringProfile['measurements']) {
+    return payload.create({
+      collection,
+      overrideAccess: true,
+      depth: 0,
+      data: { name: randomUUID(), measurements },
+    })
+  }
+
+  function run(
+    profileId: string,
+    body: unknown = { deviceId: id },
+    token = admin,
+    init: RequestInit = {},
+  ) {
+    return request(`monitoring-profiles/${profileId}/test`, token, {
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      ...init,
+    })
+  }
+
+  it('runs saved manual GET and WALK rows in sequence, converts readings and leaves documents unchanged', async () => {
+    const saved = await profile([voltage, traffic])
+    const snapshot = () =>
+      Promise.all([
+        payload.findByID({ collection, id: saved.id, overrideAccess: true }),
+        payload.findByID({ collection: 'devices', id, overrideAccess: true }),
+        payload.findVersions({
+          collection: 'devices',
+          where: { parent: { equals: id } },
+          overrideAccess: true,
+        }),
+      ])
+    const before = await snapshot()
+    const find = vi.spyOn(payload, 'findByID')
+    const decrypt = vi.spyOn(payload, 'decrypt')
+    let finished = false
+    get.mockImplementationOnce(([oid], done) =>
+      setImmediate(() => {
+        finished = true
+        done(null, [{ oid, type: snmp.ObjectType.Integer, value: 1255 }])
+      }),
+    )
+    subtree.mockImplementationOnce((root, _, feed, done) => {
+      expect(finished).toBe(true)
+      feed(
+        [0, 1000].map((value, index) => ({
+          oid: root + '.7.' + index,
+          type: snmp.ObjectType.Counter,
+          value,
+        })),
+      )
+      done(null)
+    })
+    const response = await run(saved.id)
+    expect(response.status).toBe(200)
+    expect(response.headers.get('cache-control')).toContain('no-store')
+    const result = await response.json()
+    const timing = expect.any(Number)
+    expect(result).toMatchObject({
+      success: true,
+      summary: { total: 2, successful: 2, failed: 0, disabled: 0, elapsedMs: timing },
+      measurements: [
+        {
+          id: saved.measurements![0].id,
+          name: voltage.name,
+          metricName: voltage.metricName,
+          oid: voltage.oid,
+          operation: 'get',
+          metricType: 'gauge',
+          status: 'success',
+          elapsedMs: timing,
+          results: [
+            { oid: voltage.oid, type: 'Integer', rawValue: 1255, convertedValue: 120.5, unit: 'V' },
+          ],
+        },
+        {
+          id: saved.measurements![1].id,
+          status: 'success',
+          operation: 'walk',
+          elapsedMs: timing,
+          truncated: false,
+          results: [
+            { oid: traffic.oid + '.7.0', rawValue: 0, convertedValue: 0, unit: 'kB' },
+            { oid: traffic.oid + '.7.1', rawValue: 1000, convertedValue: 1, unit: 'kB' },
+          ],
+        },
+      ],
+    })
+    expect(get).toHaveBeenCalledExactlyOnceWith([voltage.oid], expect.any(Function))
+    expect(subtree).toHaveBeenCalledExactlyOnceWith(
+      traffic.oid,
+      10,
+      expect.any(Function),
+      expect.any(Function),
+    )
+    for (const name of [collection, 'devices']) {
+      const reads = find.mock.calls.filter(([args]) => args.collection === name)
+      expect(reads).toHaveLength(1)
+      expect(reads[0][0].overrideAccess).toBe(false)
+    }
+    expect(find.mock.calls.some(([args]) => args.collection === 'mibs')).toBe(false)
+    expect(decrypt).toHaveBeenCalledOnce()
+    expect(JSON.stringify(result)).not.toMatch(
+      /10\.1\.2\.3|private-test-community|credential|mibMetadata/i,
+    )
+    expect(await snapshot()).toEqual(before)
+  })
+
+  it('keeps successes around timeouts, unavailable OIDs, empty walks and disabled rows', async () => {
+    const saved = await profile([
+      voltage,
+      { ...traffic, enabled: false },
+      { ...voltage, metricName: 'timeout' },
+      { ...voltage, metricName: 'missing' },
+      { ...traffic, metricName: 'empty' },
+      { ...voltage, metricName: 'unsupported', oid: '2.40.1' },
+      { ...voltage, metricName: 'final' },
+    ])
+    get
+      .mockImplementation(([oid], done) =>
+        done(null, [{ oid, type: snmp.ObjectType.Integer, value: 50 }]),
+      )
+      .mockImplementationOnce(([oid], done) =>
+        done(null, [{ oid, type: snmp.ObjectType.Integer, value: 60 }]),
+      )
+      .mockImplementationOnce((_, done) =>
+        done(
+          Object.assign(new Error(community), {
+            name: 'RequestTimedOutError',
+          }) as snmp.ResponseInvalidError,
+        ),
+      )
+      .mockImplementationOnce(([oid], done) =>
+        done(null, [{ oid, type: snmp.ObjectType.NoSuchInstance }]),
+      )
+    subtree.mockImplementationOnce((_root, _count, _feed, done) => done(null))
+    const response = await run(saved.id)
+    expect(response.status).toBe(200)
+    const result = await response.json()
+    expect(result).toMatchObject({
+      summary: { total: 7, successful: 2, failed: 4, disabled: 1 },
+      measurements: [
+        { status: 'success', results: [{ convertedValue: 1 }] },
+        { status: 'disabled', elapsedMs: 0, results: [] },
+        { status: 'failed', error: 'timeout', message: expect.any(String), results: [] },
+        {
+          status: 'failed',
+          error: 'oid',
+          results: [{ rawValue: null, convertedValue: null, error: 'NoSuchInstance' }],
+        },
+        { status: 'failed', error: 'empty-walk', results: [] },
+        { status: 'failed', error: 'oid', results: [] },
+        { status: 'success', results: [{ convertedValue: 0 }] },
+      ],
+    })
+    expect(JSON.stringify(result)).not.toContain(community)
+    expect(get).toHaveBeenCalledTimes(4)
+    expect(subtree).toHaveBeenCalledOnce()
+  })
+
+  it('keeps full Counter64 and binary values and separates conversion issues from SNMP errors', async () => {
+    const saved = await profile([
+      traffic,
+      { ...traffic, metricName: 'exact', multiplier: 1 },
+      { ...voltage, metricType: 'OctetString' },
+    ])
+    subtree.mockImplementation((root, _, feed, done) => {
+      feed([
+        {
+          oid: root + '.1',
+          type: snmp.ObjectType.Counter64,
+          value: Buffer.from('ffffffffffffffff', 'hex'),
+        },
+        { oid: root + '.2', type: snmp.ObjectType.NoSuchObject },
+      ])
+      done(null)
+    })
+    get.mockImplementationOnce(([oid], done) =>
+      done(null, [{ oid, type: snmp.ObjectType.OctetString, value: Buffer.from([0, 255]) }]),
+    )
+    const result = await (await run(saved.id)).json()
+    const maximum = '18446744073709551615'
+    expect(result.summary.successful).toBe(3)
+    expect(result.measurements[0].results).toMatchObject([
+      { rawValue: maximum, convertedValue: null, conversionError: expect.any(String) },
+      { rawValue: null, convertedValue: null, error: 'NoSuchObject' },
+    ])
+    expect(result.measurements[1].results[0]).toMatchObject({
+      rawValue: maximum,
+      convertedValue: maximum,
+    })
+    expect(result.measurements[2].results[0]).toMatchObject({
+      rawValue: 'AP8=',
+      convertedValue: 'AP8=',
+      encoding: 'base64',
+    })
+  })
+
+  it('retains WALK instance and byte limits', async () => {
+    const saved = await profile([
+      traffic,
+      { ...traffic, metricName: 'bytes', metricType: 'OctetString' },
+    ])
+    subtree
+      .mockImplementationOnce((root, _, feed, done) => {
+        feed(
+          Array.from({ length: 101 }, (_, i) => ({
+            oid: root + '.' + i,
+            type: snmp.ObjectType.Integer,
+            value: i,
+          })),
+        )
+        done(null)
+      })
+      .mockImplementationOnce((root, _, feed, done) => {
+        feed(
+          [1, 2].map((i) => ({
+            oid: root + '.' + i,
+            type: snmp.ObjectType.OctetString,
+            value: Buffer.alloc(20000),
+          })),
+        )
+        done(null)
+      })
+    const result = await (await run(saved.id)).json()
+    expect(result.measurements).toMatchObject([{ truncated: true }, { truncated: true }])
+    expect(result.measurements[0].results).toHaveLength(100)
+    expect(result.measurements[1].results).toHaveLength(1)
+  })
+
+  it('returns a summary without opening a session for empty or fully disabled profiles', async () => {
+    for (const rows of [[], [{ ...voltage, enabled: false }]]) {
+      const saved = await profile(rows)
+      const result = await (await run(saved.id)).json()
+      expect(result.summary).toMatchObject({
+        total: rows.length,
+        successful: 0,
+        failed: 0,
+        disabled: rows.length,
+      })
+      expect(result.measurements).toHaveLength(rows.length)
+    }
+    expect(snmp.createSession).not.toHaveBeenCalled()
+  })
+
+  it('rejects non-admin, cross-site, malformed and override requests before reading secrets', async () => {
+    const saved = await profile([voltage])
+    const decrypt = vi.spyOn(payload, 'decrypt')
+    for (const response of [
+      await run(saved.id, undefined, ''),
+      await run(saved.id, undefined, regular),
+      await run(saved.id, undefined, admin, {
+        headers: { 'Sec-Fetch-Site': 'cross-site', 'Content-Type': 'application/json' },
+      }),
+    ]) {
+      expect(response.status).toBe(403)
+      expect(await response.json()).toEqual({ success: false, error: 'denied' })
+    }
+    for (const body of [
+      null,
+      [],
+      {},
+      { deviceId: 42 },
+      { deviceId: 'bad' },
+      { deviceId: id, host: '10.1.2.3' },
+      { deviceId: id, credentials: {} },
+      { deviceId: id, oid },
+      { deviceId: id, measurements: [] },
+    ]) {
+      expect((await run(saved.id, body)).status).toBe(400)
+    }
+    expect((await run('invalid')).status).toBe(400)
+    expect((await run(saved.id, undefined, admin, { body: '{' })).status).toBe(400)
+    expect(
+      (await run(saved.id, undefined, admin, { headers: { 'Content-Type': 'text/plain' } })).status,
+    ).toBe(400)
+    expect(
+      (
+        await request(`monitoring-profiles/${saved.id}/test?oid=1.3`, admin, {
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ deviceId: id }),
+        })
+      ).status,
+    ).toBe(400)
+    expect(decrypt).not.toHaveBeenCalled()
+    expect(snmp.createSession).not.toHaveBeenCalled()
+  })
+
+  it('checks each DNS answer and preserves earlier results if the destination changes', async () => {
+    const saved = await profile([voltage, { ...voltage, metricName: 'second' }])
+    const router = await device('router.example')
+    lookup
+      .mockResolvedValueOnce({ address: '10.1.2.3' })
+      .mockResolvedValueOnce({ address: '127.0.0.1' })
+    get.mockImplementationOnce(([oid], done) =>
+      done(null, [{ oid, type: snmp.ObjectType.Integer, value: 60 }]),
+    )
+    const result = await (await run(saved.id, { deviceId: router.id })).json()
+    expect(result.measurements).toMatchObject([
+      { status: 'success', results: [{ convertedValue: 1 }] },
+      { status: 'failed', error: 'destination', results: [] },
+    ])
+    expect(snmp.createSession).toHaveBeenCalledOnce()
+  })
+
+  it('rejects missing profiles, devices, credentials, invalid hosts and disallowed destinations', async () => {
+    const saved = await profile([voltage])
+    const unassigned = await device('10.1.2.3', null)
+    const invalid = await device('udp://bad')
+    const blocked = await device('router.example')
+    lookup.mockResolvedValueOnce({ address: '127.0.0.1' })
+    for (const [profileId, deviceId, status, error] of [
+      [randomUUID(), id, 404, 'missing-profile'],
+      [saved.id, randomUUID(), 404, 'missing-device'],
+      [saved.id, unassigned.id, 400, 'missing-credentials'],
+      [saved.id, invalid.id, 400, 'host'],
+      [saved.id, blocked.id, 403, 'destination'],
+    ] as const) {
+      const response = await run(profileId, { deviceId })
+      expect(response.status).toBe(status)
+      expect(await response.json()).toEqual({ success: false, error })
+    }
+    expect(snmp.createSession).not.toHaveBeenCalled()
   })
 })

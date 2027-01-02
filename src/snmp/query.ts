@@ -1,8 +1,15 @@
 import type { Endpoint, PayloadRequest } from 'payload'
 
 import { readLibraryMIB } from '../mib/browse'
-import { snmpGet, snmpWalk, validOid, type SnmpResult, type SnmpWalkResult } from './client'
-import { savedDeviceID, snmpFailure, snmpStatus } from './connectivity'
+import {
+  snmpGet,
+  snmpWalk,
+  validOid,
+  type SnmpGetOptions,
+  type SnmpResult,
+  type SnmpWalkResult,
+} from './client'
+import { savedDocumentID, snmpFailure, snmpStatus } from './connectivity'
 import { getDeviceSNMPCredentials } from './credentials'
 import { allowAddress } from './destination'
 import { queryOperation } from './oids'
@@ -11,7 +18,7 @@ import { snmpText } from './systemInfo'
 type Operation = 'get' | 'walk'
 const status = { ...snmpStatus, 'invalid-request': 400 }
 
-function validQuery(oid: string, operation: string) {
+export function validQuery(oid: string, operation: string) {
   return validOid(oid) && (operation === 'get' || operation === 'walk')
 }
 
@@ -34,6 +41,26 @@ type DeviceQueryResult =
   | ({ success: false; error: 'oid' } & Readings)
   | { success: false; error: keyof typeof status }
 
+export async function readOID(
+  device: Pick<SnmpGetOptions, 'host' | 'credentials'>,
+  oid: string,
+  operation: Operation,
+): Promise<Readings> {
+  const options = { ...device, allowAddress }
+  const start = performance.now()
+  const response: SnmpWalkResult =
+    operation === 'get'
+      ? { results: await snmpGet({ ...options, oids: [oid] }), truncated: false }
+      : await snmpWalk({ ...options, oid })
+  const elapsedMs = Math.round(performance.now() - start)
+  return {
+    operation,
+    elapsedMs,
+    results: response.results.map(jsonReading),
+    truncated: response.truncated,
+  }
+}
+
 /** Supply the exact instance for GET or the subtree root for WALK. */
 export async function queryDeviceOID(
   req: PayloadRequest,
@@ -45,18 +72,9 @@ export async function queryDeviceOID(
     return { success: false, error: 'invalid-request' }
   }
   try {
-    const { host, credentials } = await getDeviceSNMPCredentials(req, deviceId, {
-      includeHost: true,
-    })
-    const options = { host, credentials, allowAddress }
-    const start = performance.now()
-    const response: SnmpWalkResult =
-      operation === 'get'
-        ? { results: await snmpGet({ ...options, oids: [oid] }), truncated: false }
-        : await snmpWalk({ ...options, oid })
-    const elapsedMs = Math.round(performance.now() - start)
-    const results = response.results.map(jsonReading)
-    const readings = { operation, elapsedMs, results, truncated: response.truncated }
+    const device = await getDeviceSNMPCredentials(req, deviceId, { includeHost: true })
+    const readings = await readOID(device, oid, operation)
+    const { results } = readings
     if (results.length && results.every((result) => result.error)) {
       return { success: false, error: 'oid', ...readings }
     }
@@ -68,14 +86,14 @@ export async function queryDeviceOID(
 
 export type QueryResult = DeviceQueryResult | { success: false; error: 'mib' }
 
-const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i
+export const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i
 const headers = { 'Cache-Control': 'private, no-store' }
 
 export const queryOIDEndpoint: Endpoint = {
   method: 'post',
   path: '/:id/query-oid',
   handler: async (req) => {
-    const id = savedDeviceID(req, 'json')
+    const id = savedDocumentID(req, 'json')
     if (typeof id !== 'string') {
       id.headers.set('Cache-Control', headers['Cache-Control'])
       return id
