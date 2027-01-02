@@ -236,6 +236,25 @@ describe('automatic SNMP system information', () => {
     expect(get).not.toHaveBeenCalled()
   })
 
+  it('leaves devices untouched when reading and saving an assigned profile', async () => {
+    const profiles = {
+      collection: 'monitoring-profiles',
+      req: admin,
+      overrideAccess: false,
+    } as const
+    const { id } = await payload.create({ ...profiles, data: { name: 'Switch health' } })
+    const device = await create()
+    await update(device.id, { monitoringProfiles: [id] })
+    const before = await read(device.id)
+    get.mockClear()
+
+    const profile = await payload.findByID({ ...profiles, id })
+    expect(profile.assignedDevices?.docs).toEqual([device.id])
+    await payload.update({ ...profiles, id, data: { notes: 'Updated' } })
+    expect(await read(device.id)).toEqual(before)
+    expect(get).not.toHaveBeenCalled()
+  })
+
   it('replaces stale values with null while preserving empty strings and zero ticks', async () => {
     const doc = await create()
     get.mockResolvedValueOnce([

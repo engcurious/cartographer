@@ -177,6 +177,9 @@ export interface Config {
     tags: {
       _h_contents: 'tags' | 'media';
     };
+    'monitoring-profiles': {
+      assignedDevices: 'devices';
+    };
   };
   collectionsSelect: {
     users: UsersSelect<false> | UsersSelect<true>;
@@ -507,6 +510,11 @@ export interface MonitoringProfile {
         id?: string | null;
       }[]
     | null;
+  assignedDevices?: {
+    docs?: (string | Device)[];
+    hasNextPage?: boolean;
+    totalDocs?: number;
+  };
   notes?: string | null;
   createdBy?: {
     relationTo: 'users';
@@ -889,6 +897,7 @@ export interface MonitoringProfilesSelect<T extends boolean = true> {
         mibMetadata?: T;
         id?: T;
       };
+  assignedDevices?: T;
   notes?: T;
   createdBy?: T;
   updatedBy?: T;

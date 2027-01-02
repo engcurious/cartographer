@@ -107,6 +107,7 @@ it('shares profiles across devices independently of monitoring and credentials',
     data: { name: 'CyberPower PDU', measurements: [uptime] },
   })
   const health = await payload.create({ ...profiles, data: { name: 'System Health' } })
+  const before = await payload.findByID({ ...profiles, id: power.id })
   const devices = { ...profiles, collection: 'devices' } as const
   const first = await payload.create({ ...devices, data: { name: 'PDU', host: '192.0.2.1' } })
   const device = { ...devices, id: first.id }
@@ -141,7 +142,44 @@ it('shares profiles across devices independently of monitoring and credentials',
   expect((await payload.findByID({ ...devices, id: second.id })).monitoringProfiles).toEqual([
     health.id,
   ])
-  expect(await payload.findByID({ ...profiles, id: power.id })).toEqual(power)
+  expect(await payload.findByID({ ...profiles, id: power.id })).toEqual(before)
+})
+
+it('lists assigned devices by name across monitoring states and follows device edits', async () => {
+  const profiles = { ...options, user: admin }
+  const shared = await payload.create({ ...profiles, data: { name: 'Network health' } })
+  const other = await payload.create({ ...profiles, data: { name: 'Router health' } })
+  const profile = { ...profiles, id: shared.id, depth: 2 }
+  expect((await payload.findByID(profile)).assignedDevices?.docs).toEqual([])
+
+  const devices = { ...profiles, collection: 'devices' } as const
+  const router = await payload.create({
+    ...devices,
+    data: { name: 'Router', host: '192.0.2.4', monitoringProfiles: [shared.id, other.id] },
+  })
+  const bridge = await payload.create({
+    ...devices,
+    data: {
+      name: 'Bridge',
+      host: '192.0.2.5',
+      monitoringEnabled: true,
+      monitoringProfiles: [shared.id],
+    },
+  })
+  expect((await payload.findByID(profile)).assignedDevices?.docs).toEqual([bridge.id, router.id])
+  const page = await payload.findByID({
+    ...profile,
+    joins: { assignedDevices: { limit: 1 } },
+  })
+  expect(page.assignedDevices).toMatchObject({ docs: [bridge.id], hasNextPage: true })
+  await expect(payload.findByID({ ...profile, user: regular })).rejects.toMatchObject({
+    status: 403,
+  })
+
+  await payload.update({ ...devices, id: router.id, data: { monitoringProfiles: [other.id] } })
+  expect((await payload.findByID(profile)).assignedDevices?.docs).toEqual([bridge.id])
+  const remaining = await payload.findByID({ ...profiles, id: other.id })
+  expect(remaining.assignedDevices?.docs).toEqual([router.id])
 })
 
 it('rejects duplicate assignments and hides assignments from non-administrators', async () => {

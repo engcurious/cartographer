@@ -175,6 +175,20 @@ export const MonitoringProfiles: CollectionConfig = {
         { name: 'mibMetadata', type: 'json', admin: { hidden: true } },
       ],
     },
+    {
+      name: 'assignedDevices',
+      label: 'Assigned Devices',
+      type: 'join',
+      collection: 'devices',
+      on: 'monitoringProfiles',
+      maxDepth: 0,
+      defaultSort: 'name',
+      admin: {
+        allowCreate: false,
+        condition: (_, __, { operation }) => operation === 'update',
+        defaultColumns: ['name', 'host', 'monitoringEnabled'],
+      },
+    },
     { name: 'notes', type: 'textarea' },
   ],
 }
