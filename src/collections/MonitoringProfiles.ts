@@ -1,7 +1,19 @@
-import type { CollectionConfig } from 'payload'
+import type { CollectionConfig, TextField } from 'payload'
 import { text } from 'payload/shared'
 
 import { isAdminUser } from '../access/isAdminUser'
+import { validNumericOid } from '../snmp/oids'
+
+const nameField: TextField = {
+  name: 'name',
+  type: 'text',
+  hasMany: false,
+  required: true,
+  validate: (value, options) =>
+    typeof value === 'string' && value.trim()
+      ? text(value, options)
+      : options.req.t('validation:required'),
+}
 
 export const MonitoringProfiles: CollectionConfig = {
   slug: 'monitoring-profiles',
@@ -21,18 +33,77 @@ export const MonitoringProfiles: CollectionConfig = {
   },
   versions: false,
   fields: [
-    {
-      name: 'name',
-      type: 'text',
-      hasMany: false,
-      required: true,
-      unique: true,
-      validate: (value, options) =>
-        typeof value === 'string' && value.trim()
-          ? text(value, options)
-          : options.req.t('validation:required'),
-    },
+    { ...nameField, unique: true },
     { name: 'description', type: 'textarea' },
+    {
+      name: 'measurements',
+      type: 'array',
+      labels: { singular: 'Measurement', plural: 'Measurements' },
+      admin: {
+        components: { RowLabel: '/components/MeasurementRowLabel#MeasurementRowLabel' },
+      },
+      validate: (rows) => {
+        if (!Array.isArray(rows)) return true
+        const names = new Set<string>()
+        for (const row of rows) {
+          const metric = (row as { metricName?: string })?.metricName
+          if (!metric) continue
+          if (names.has(metric)) return `Metric name "${metric}" is already used in this profile.`
+          names.add(metric)
+        }
+        return true
+      },
+      fields: [
+        {
+          type: 'row',
+          fields: [
+            nameField,
+            {
+              name: 'metricName',
+              type: 'text',
+              hasMany: false,
+              required: true,
+              validate: (value, options) =>
+                typeof value === 'string' && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(value)
+                  ? text(value, options)
+                  : 'Start with a letter or underscore and use only ASCII letters, digits and underscores.',
+            },
+          ],
+        },
+        {
+          type: 'row',
+          fields: [
+            {
+              name: 'oid',
+              label: 'OID',
+              type: 'text',
+              hasMany: false,
+              required: true,
+              admin: {
+                width: '70%',
+                description:
+                  'For GET, include the scalar .0 or the instance index. For WALK, enter the table column OID.',
+              },
+              validate: (value) =>
+                (typeof value === 'string' && validNumericOid(value, 'mib')) ||
+                'Enter a numeric OID such as 1.3.6.1.2.1.1.3.0.',
+            },
+            {
+              name: 'operation',
+              type: 'select',
+              required: true,
+              defaultValue: 'get',
+              options: [
+                { label: 'GET', value: 'get' },
+                { label: 'WALK', value: 'walk' },
+              ],
+            },
+          ],
+        },
+        { name: 'description', type: 'textarea' },
+        { name: 'enabled', type: 'checkbox', defaultValue: true },
+      ],
+    },
     { name: 'notes', type: 'textarea' },
   ],
 }

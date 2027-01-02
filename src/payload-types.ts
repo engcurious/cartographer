@@ -518,6 +518,20 @@ export interface MonitoringProfile {
   id: string;
   name: string;
   description?: string | null;
+  measurements?:
+    | {
+        name: string;
+        metricName: string;
+        /**
+         * For GET, include the scalar .0 or the instance index. For WALK, enter the table column OID.
+         */
+        oid: string;
+        operation: 'get' | 'walk';
+        description?: string | null;
+        enabled?: boolean | null;
+        id?: string | null;
+      }[]
+    | null;
   notes?: string | null;
   createdBy?: {
     relationTo: 'users';
@@ -844,6 +858,17 @@ export interface MibsSelect<T extends boolean = true> {
 export interface MonitoringProfilesSelect<T extends boolean = true> {
   name?: T;
   description?: T;
+  measurements?:
+    | T
+    | {
+        name?: T;
+        metricName?: T;
+        oid?: T;
+        operation?: T;
+        description?: T;
+        enabled?: T;
+        id?: T;
+      };
   notes?: T;
   createdBy?: T;
   updatedBy?: T;

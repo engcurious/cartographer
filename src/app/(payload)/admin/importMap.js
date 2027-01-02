@@ -11,6 +11,7 @@ import { SystemInfoLabel as SystemInfoLabel_15d2841c03b7e96108d97cacde2b314c } f
 import { TestSNMPButton as TestSNMPButton_cbd39d296feffe9d09698b6580268914 } from '../../../components/TestSNMPButton'
 import { PasswordField as PasswordField_3817bf644402e67bfe6577f60ef982de } from '@payloadcms/ui'
 import { MIBBrowserCell as MIBBrowserCell_0684b1701c1dde0929b3d86ac73d5ed2 } from '../../../components/MIBBrowser'
+import { MeasurementRowLabel as MeasurementRowLabel_fd72cfebb04aeb4818aed60603f776d0 } from '../../../components/MeasurementRowLabel'
 import { LLMInstructionsDescription as LLMInstructionsDescription_3817bf644402e67bfe6577f60ef982de } from '@payloadcms/ui'
 import { RscEntryLexicalCell as RscEntryLexicalCell_44fe37237e0ebf4470c9990d8cb7b07e } from '@payloadcms/richtext-lexical/rsc'
 import { RscEntryLexicalField as RscEntryLexicalField_44fe37237e0ebf4470c9990d8cb7b07e } from '@payloadcms/richtext-lexical/rsc'
@@ -50,6 +51,7 @@ export const importMap = {
   "/components/TestSNMPButton#TestSNMPButton": TestSNMPButton_cbd39d296feffe9d09698b6580268914,
   "@payloadcms/ui#PasswordField": PasswordField_3817bf644402e67bfe6577f60ef982de,
   "/components/MIBBrowser#MIBBrowserCell": MIBBrowserCell_0684b1701c1dde0929b3d86ac73d5ed2,
+  "/components/MeasurementRowLabel#MeasurementRowLabel": MeasurementRowLabel_fd72cfebb04aeb4818aed60603f776d0,
   "@payloadcms/ui#LLMInstructionsDescription": LLMInstructionsDescription_3817bf644402e67bfe6577f60ef982de,
   "@payloadcms/richtext-lexical/rsc#RscEntryLexicalCell": RscEntryLexicalCell_44fe37237e0ebf4470c9990d8cb7b07e,
   "@payloadcms/richtext-lexical/rsc#RscEntryLexicalField": RscEntryLexicalField_44fe37237e0ebf4470c9990d8cb7b07e,
