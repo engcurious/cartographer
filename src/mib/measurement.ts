@@ -4,6 +4,11 @@ import type { MIBDefinition } from './types'
 
 export const metricNamePattern = /^[a-zA-Z_][a-zA-Z0-9_]*$/
 
+export const operationOptions = [
+  { label: 'GET', value: 'get' },
+  { label: 'WALK', value: 'walk' },
+]
+
 type Measurement = NonNullable<MonitoringProfile['measurements']>[number]
 
 export function measurementFromDefinition(definition: MIBDefinition) {

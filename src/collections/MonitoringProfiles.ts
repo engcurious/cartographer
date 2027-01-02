@@ -2,7 +2,8 @@ import type { CollectionConfig, TextField } from 'payload'
 import { text } from 'payload/shared'
 
 import { isAdminUser } from '../access/isAdminUser'
-import { metricNamePattern } from '../mib/measurement'
+import { appendMeasurement } from '../mib/appendMeasurement'
+import { metricNamePattern, operationOptions } from '../mib/measurement'
 import { validNumericOid } from '../snmp/oids'
 
 const nameField: TextField = {
@@ -33,6 +34,7 @@ export const MonitoringProfiles: CollectionConfig = {
     delete: isAdminUser,
   },
   versions: false,
+  endpoints: [appendMeasurement],
   fields: [
     { ...nameField, unique: true },
     { name: 'description', type: 'textarea' },
@@ -97,10 +99,7 @@ export const MonitoringProfiles: CollectionConfig = {
               type: 'select',
               required: true,
               defaultValue: 'get',
-              options: [
-                { label: 'GET', value: 'get' },
-                { label: 'WALK', value: 'walk' },
-              ],
+              options: operationOptions,
             },
           ],
         },

@@ -18,6 +18,7 @@ import type { MIBDefinition, MIBModule } from '../mib/types'
 import type { Mib } from '../payload-types'
 import { queryOperation } from '../snmp/oids'
 import type { QueryResult } from '../snmp/query'
+import { AddToProfile } from './AddToProfile'
 import { DeviceSelector, MIBSelector, type BrowserOption } from './DeviceSelector'
 import { OIDDetails } from './OIDDetails'
 import { OIDResults } from './OIDResults'
@@ -205,7 +206,7 @@ export function MIBBrowser({ id: libraryID, filename, slug, onAdd }: BrowserProp
 
   const loaded = result && 'module' in result ? result : undefined
   const count = loaded?.module.definitions.length
-  const measurement = onAdd && selected && measurementFromDefinition(selected)
+  const measurement = selected && measurementFromDefinition(selected)
 
   return (
     <DialogModal slug={slug} size="large">
@@ -297,11 +298,15 @@ export function MIBBrowser({ id: libraryID, filename, slug, onAdd }: BrowserProp
               tabIndex={0}
             >
               <OIDDetails definition={selected} />
-              {onAdd && measurement && (
+              {measurement && (
                 <div style={{ marginBlockStart: 'var(--spacer-2)' }}>
-                  <Button type="button" margin={false} onClick={() => onAdd(measurement)}>
-                    Add Measurement
-                  </Button>
+                  {onAdd ? (
+                    <Button type="button" margin={false} onClick={() => onAdd(measurement)}>
+                      Add Measurement
+                    </Button>
+                  ) : (
+                    <AddToProfile measurement={measurement} />
+                  )}
                 </div>
               )}
               {device && selected && queryOperation(selected) === 'walk' && (

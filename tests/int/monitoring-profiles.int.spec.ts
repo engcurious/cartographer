@@ -1,9 +1,13 @@
 // @vitest-environment node
 import { randomUUID } from 'node:crypto'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { getPayload, handleEndpoints, type Payload } from 'payload'
 import { mergeListSearchAndWhere } from 'payload/shared'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 
+import { profileOptionsURL } from '@/components/DeviceSelector'
 import { measurementFromDefinition } from '@/mib/measurement'
 import type { User } from '@/payload-types'
 
@@ -25,12 +29,15 @@ const traffic = {
   enabled: false,
 } as const
 
+let directory: string
 let payload: Payload
 let admin: User
 let regular: User
 
 beforeAll(async () => {
-  vi.stubEnv('DATABASE_URL', ':memory:')
+  // A transaction needs a file-backed database shared by SQLite connections.
+  directory = await mkdtemp(join(tmpdir(), 'profiles-'))
+  vi.stubEnv('DATABASE_URL', 'file:' + join(directory, 'profiles.db'))
   const { default: config } = await import('@/payload.config')
   payload = await getPayload({ config, key })
   function createUser(role: 'admin' | 'user') {
@@ -46,6 +53,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await payload?.destroy()
+  if (directory) await rm(directory, { recursive: true, force: true })
   vi.unstubAllEnvs()
 })
 
@@ -238,4 +246,138 @@ it('stores imported metadata alongside manual rows and checks names across both'
   await payload.update({ ...access, id, data: { measurements: [...measurements!, edited] } })
   const reopened = await payload.findByID({ ...access, id })
   expect(reopened.measurements).toMatchObject([...measurements!, edited])
+})
+
+async function login(user: User) {
+  return (await payload.login({ collection: 'users', data: { email: user.email, password } })).token
+}
+
+function append(id: string, measurement: object, token?: string) {
+  return handleEndpoints({
+    config: payload.config,
+    payloadInstanceCacheKey: key,
+    request: new Request('http://localhost/api/monitoring-profiles/' + id + '/measurements', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token && { Authorization: 'JWT ' + token }),
+      },
+      body: JSON.stringify(measurement),
+    }),
+  })
+}
+
+it('appends one reviewed row to the latest profile and keeps all other fields and row IDs', async () => {
+  const token = await login(admin)
+  const data = { name: 'Power', notes: 'Private', description: 'Rack' }
+  const { id } = await payload.create({ ...options, user: admin, data })
+  const document = { ...options, user: admin, id }
+  const first = { ...uptime, mibMetadata: { module: 'SYSTEM', name: 'sysUpTime' } }
+  const response = await append(id, first, token)
+  expect(response.status).toBe(200)
+  expect(await response.json()).toEqual({ name: data.name })
+  const saved = await payload.findByID(document)
+  expect(saved.measurements).toMatchObject([first])
+  const concurrent = await payload.update({
+    ...document,
+    data: { notes: 'New notes', measurements: [traffic, ...saved.measurements!] },
+  })
+  const reviewed = {
+    ...traffic,
+    name: 'Phase voltage',
+    metricName: 'phase_voltage',
+    description: 'Phase A',
+    mibMetadata: { kind: 'column', enumeration: { '0': 'off' } },
+  }
+  expect(
+    (await append(id, { ...reviewed, id: saved.measurements![0].id, notes: 'Ignored' }, token))
+      .status,
+  ).toBe(200)
+  const after = await payload.findByID(document)
+  expect(after).toMatchObject({
+    ...data,
+    notes: 'New notes',
+    createdBy: saved.createdBy,
+    measurements: [...concurrent.measurements!, reviewed],
+  })
+  expect(after.measurements![2].id).not.toBe(saved.measurements![0].id)
+  const duplicate = await append(id, reviewed, token)
+  expect(duplicate.status).toBe(400)
+  expect((await duplicate.json()).errors[0].data.errors[0].message).toContain('already used')
+  expect((await append(id, { ...traffic, metricName: 'another', oid: 'bad' }, token)).status).toBe(
+    400,
+  )
+  expect(await payload.findByID(document)).toEqual(after)
+})
+
+it('denies anonymous and non-admin appends and refuses missing profiles', async () => {
+  const original = await payload.create({ ...options, user: admin, data: { name: 'Protected' } })
+  expect((await append(original.id, uptime)).status).toBe(403)
+  expect((await append(original.id, uptime, await login(regular))).status).toBe(403)
+  expect((await append(randomUUID(), uptime, await login(admin))).status).toBe(404)
+  expect(
+    (await payload.findByID({ ...options, user: admin, id: original.id })).measurements,
+  ).toEqual([])
+})
+
+it('prevents overlapping requests from silently replacing a measurement', async () => {
+  const token = await login(admin)
+  const { id } = await payload.create({ ...options, user: admin, data: { name: 'Concurrent' } })
+
+  // Start the competing append after the read but before the first update writes.
+  const hooks = payload.collections[collection].config.hooks.beforeChange
+  let competing: Response | undefined
+  hooks.push(async ({ data }) => {
+    hooks.pop()
+    competing = await append(id, traffic, token)
+    return data
+  })
+  expect((await append(id, uptime, token)).status).toBe(200)
+  expect(competing?.status).toBe(409)
+  expect((await append(id, traffic, token)).status).toBe(200)
+  const saved = await payload.findByID({ ...options, id, user: admin })
+  expect(saved.measurements).toMatchObject([uptime, traffic])
+})
+
+it('searches existing profiles by name and pages only IDs and names', async () => {
+  const token = await login(admin)
+  for (let i = 0; i < 11; i++) {
+    await payload.create({
+      ...options,
+      user: admin,
+      data: { name: 'Site ' + String(i).padStart(2, '0'), measurements: [uptime] },
+    })
+  }
+  await payload.create({ ...options, user: admin, data: { name: 'Other', description: 'Site' } })
+  async function page(number: number) {
+    const response = await handleEndpoints({
+      config: payload.config,
+      payloadInstanceCacheKey: key,
+      request: new Request('http://localhost' + profileOptionsURL('site', number), {
+        headers: { Authorization: 'JWT ' + token },
+      }),
+    })
+    return response.json()
+  }
+  const first = await page(1)
+  expect(first.docs).toHaveLength(10)
+  expect(first.nextPage).toBe(2)
+  expect(first.docs[0]).toEqual({ name: 'Site 00', id: expect.any(String) })
+  expect((await page(2)).docs).toEqual([{ name: 'Site 10', id: expect.any(String) }])
+})
+
+it('respects active Payload document locks', async () => {
+  const profile = await payload.create({ ...options, user: admin, data: { name: 'Being edited' } })
+  await payload.create({
+    collection: 'payload-locked-documents',
+    user: admin,
+    data: {
+      document: { relationTo: collection, value: profile.id },
+      user: { relationTo: 'users', value: regular.id },
+    },
+  })
+  expect((await append(profile.id, uptime, await login(admin))).status).toBe(423)
+  expect(
+    (await payload.findByID({ ...options, user: admin, id: profile.id })).measurements,
+  ).toEqual([])
 })

@@ -353,6 +353,7 @@ it('shows automatic GET and manual SNMP Walk below the metadata and ignores supe
     await click('model')
     expect(panel().textContent).toMatch(/DescriptionDevice model.*Querying device/)
     expect(panel().textContent).not.toContain('Add Measurement')
+    expect(panel().textContent).toContain('Add to Profile')
     expect(container.querySelectorAll('[role=combobox]')).toHaveLength(1)
     expect(request).toHaveBeenCalledTimes(3)
     const [url, init] = request.mock.calls[2]
@@ -450,6 +451,104 @@ it('shows automatic GET and manual SNMP Walk below the metadata and ignores supe
     await click('model')
     await act(async () => container.querySelector<HTMLButtonElement>('dialog button')!.click())
     expect(request.mock.calls.at(-1)?.[1]?.signal?.aborted).toBe(true)
+  } finally {
+    act(() => root.unmount())
+    container.remove()
+  }
+})
+
+it('reviews one standalone measurement without a device, cancels and retries a failed save', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('CSS', { escape: String })
+  const request = vi.fn<typeof fetch>()
+  vi.stubGlobal('fetch', request)
+  const definitions = [
+    { module: 'TEST', name: 'root', kind: 'branch', oid: '1.3' },
+    { module: 'TEST', name: 'sysUpTime', kind: 'scalar', oid: '1.3.1', access: 'read-only' },
+    {
+      module: 'TEST',
+      name: 'portState',
+      kind: 'column',
+      oid: '1.3.2',
+      access: 'read-only',
+      enumeration: { '0': 'off' },
+    },
+  ]
+  request.mockResolvedValueOnce(Response.json({ module: { name: 'TEST', definitions } }))
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createRoot(container)
+  const button = (name: string) =>
+    Array.from(container.querySelectorAll('button')).find((button) => button.textContent === name)
+  const click = (name: string) => act(async () => button(name)!.click())
+  const field = (name: string) =>
+    container.querySelector<HTMLInputElement>(`form [name="${name}"]`)!
+  try {
+    await act(async () =>
+      root.render(
+        createElement(
+          ModalProvider,
+          null,
+          createElement(MIBBrowserCell, { rowData: { id: 'demo', filename: 'demo.mib' } }),
+          createElement(ModalContainer),
+        ),
+      ),
+    )
+    await click('Browse')
+    await click('root')
+    expect(button('Add to Profile')).toBeUndefined()
+    await click('sysUpTime')
+    await click('Add to Profile')
+    expect(field('oid').value).toBe('1.3.1.0')
+    expect(button('Add Measurement')!.disabled).toBe(true)
+    await click('Cancel')
+    expect(request).toHaveBeenCalledTimes(1)
+    await click('portState')
+    await click('Add to Profile')
+    const select = container.querySelector<HTMLInputElement>('form [role=combobox]')!
+    request.mockResolvedValueOnce(Response.json({ docs: [{ id: 'core', name: 'Core switches' }] }))
+    await act(async () => {
+      select.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+    })
+    await act(async () => container.querySelector<HTMLElement>('[role=option]')!.click())
+    act(() => {
+      field('metricName').setRangeText('updated', 0, field('metricName').value.length)
+      field('metricName').dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    request.mockResolvedValueOnce(
+      Response.json(
+        { errors: [{ data: { errors: [{ message: 'Metric already used.' }] } }] },
+        { status: 400 },
+      ),
+    )
+    await click('Add Measurement')
+    expect(container.textContent).toContain('Metric already used.')
+    expect(field('metricName').value).toBe('updated')
+    expect(container.textContent).toContain('Core switches')
+    expect(request.mock.calls[2][0]).toBe('/api/monitoring-profiles/core/measurements')
+    expect(request.mock.calls[2][1]?.method).toBe('POST')
+    expect(JSON.parse(String(request.mock.calls[2][1]?.body))).toMatchObject({
+      name: 'portState',
+      metricName: 'updated',
+      enabled: true,
+      oid: '1.3.2',
+      operation: 'walk',
+      mibMetadata: { name: 'portState', enumeration: { '0': 'off' } },
+    })
+    let finish!: (response: Response) => void
+    request.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+    )
+    await click('Add Measurement')
+    expect(button('Add Measurement')!.disabled).toBe(true)
+    await click('Add Measurement')
+    expect(request).toHaveBeenCalledTimes(4)
+    await act(async () => finish(Response.json({ name: 'Core switches' })))
+    expect(container.querySelector('form')).toBeNull()
+    expect(button('portState')!.getAttribute('aria-pressed')).toBe('true')
+    expect(button('Add to Profile')).toBeDefined()
   } finally {
     act(() => root.unmount())
     container.remove()

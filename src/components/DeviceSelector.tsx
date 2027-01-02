@@ -4,11 +4,12 @@ import { FieldLabel, ReactSelect, useDebounce } from '@payloadcms/ui'
 import type { PaginatedDocs } from 'payload'
 import { useEffect, useId, useState } from 'react'
 
-import type { Device, Mib } from '../payload-types'
+import type { Device, Mib, MonitoringProfile } from '../payload-types'
 
 export type BrowserOption = { value: string; label: string }
 
 type Props = {
+  disabled?: boolean
   value?: BrowserOption
   onChange: (option?: BrowserOption) => void
 }
@@ -30,16 +31,24 @@ export function deviceOptionsURL(search: string, page: number) {
   return `/api/devices?${params}`
 }
 
-export function mibOptionsURL(search: string, page: number) {
+function namedOptionsURL(collection: string, field: string, search: string, page: number) {
   const params = new URLSearchParams({
     depth: '0',
     limit: '10',
     page: String(page),
-    sort: 'filename,id',
-    'select[filename]': 'true',
+    sort: `${field},id`,
+    [`select[${field}]`]: 'true',
   })
-  if (search) params.set('where[filename][contains]', search)
-  return `/api/mibs?${params}`
+  if (search) params.set(`where[${field}][contains]`, search)
+  return `/api/${collection}?${params}`
+}
+
+export function mibOptionsURL(search: string, page: number) {
+  return namedOptionsURL('mibs', 'filename', search, page)
+}
+
+export function profileOptionsURL(search: string, page: number) {
+  return namedOptionsURL('monitoring-profiles', 'name', search, page)
 }
 
 export function DeviceSelector(props: Props) {
@@ -50,10 +59,29 @@ export function MIBSelector(props: Props) {
   return <BrowserSelector {...props} kind="MIB file" />
 }
 
-type OptionDocument = Pick<Device, 'id' | 'name' | 'host'> | Pick<Mib, 'id' | 'filename'>
+export function ProfileSelector(props: Props) {
+  return <BrowserSelector {...props} kind="monitoring profile" />
+}
 
-function BrowserSelector({ value, onChange, kind }: Props & { kind: 'device' | 'MIB file' }) {
-  const optionsURL = kind === 'device' ? deviceOptionsURL : mibOptionsURL
+type OptionDocument =
+  | Pick<Device, 'id' | 'name' | 'host'>
+  | Pick<Mib, 'id' | 'filename'>
+  | Pick<MonitoringProfile, 'id' | 'name'>
+
+const selectors = {
+  device: { label: 'Device', optionsURL: deviceOptionsURL },
+  'MIB file': { label: 'MIB file', optionsURL: mibOptionsURL },
+  'monitoring profile': { label: 'Monitoring Profile', optionsURL: profileOptionsURL },
+}
+
+function BrowserSelector({
+  value,
+  onChange,
+  kind,
+  disabled,
+}: Props & { kind: keyof typeof selectors }) {
+  const { label, optionsURL } = selectors[kind]
+  const required = kind === 'monitoring profile'
   const id = useId()
   const [search, setSearch] = useState('')
   const debounced = useDebounce(search, 300)
@@ -87,7 +115,8 @@ function BrowserSelector({ value, onChange, kind }: Props & { kind: 'device' | '
         setResult((previous) => {
           const unique = new Map(previous?.options.map((option) => [option.value, option]))
           for (const doc of data.docs) {
-            const label = 'host' in doc ? `${doc.name} (${doc.host})` : doc.filename
+            const label =
+              'host' in doc ? `${doc.name} (${doc.host})` : 'name' in doc ? doc.name : doc.filename
             if (label) unique.set(doc.id, { value: doc.id, label })
           }
           return { page, options: [...unique.values()], nextPage: data.nextPage }
@@ -115,9 +144,11 @@ function BrowserSelector({ value, onChange, kind }: Props & { kind: 'device' | '
         }
       }}
     >
-      <FieldLabel htmlFor={id} label={kind === 'device' ? 'Device' : kind} />
+      <FieldLabel htmlFor={id} label={label} required={required} />
       <ReactSelect
         inputId={id}
+        aria-required={required}
+        disabled={disabled}
         placeholder={`Select a ${kind}`}
         value={value}
         options={options}
