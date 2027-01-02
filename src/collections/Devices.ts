@@ -27,6 +27,14 @@ export const Devices: CollectionConfig = {
     },
     group: 'Resources',
     useAsTitle: 'name',
+    defaultColumns: [
+      'name',
+      'host',
+      'macAddress',
+      'vendor',
+      'monitoringProfiles',
+      'monitoringEnabled',
+    ],
   },
   endpoints: [testSNMPEndpoint, refreshSystemInfoEndpoint, queryOIDEndpoint],
   hooks: {
