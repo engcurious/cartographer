@@ -41,7 +41,10 @@ export const MonitoringProfiles: CollectionConfig = {
       type: 'array',
       labels: { singular: 'Measurement', plural: 'Measurements' },
       admin: {
-        components: { RowLabel: '/components/MeasurementRowLabel#MeasurementRowLabel' },
+        components: {
+          RowLabel: '/components/MeasurementRowLabel#MeasurementRowLabel',
+          afterInput: ['/components/AddFromMIB#AddFromMIB'],
+        },
       },
       validate: (rows) => {
         if (!Array.isArray(rows)) return true

@@ -352,6 +352,8 @@ it('shows automatic GET and manual SNMP Walk below the metadata and ignores supe
     await click('model')
     await click('model')
     expect(panel().textContent).toMatch(/DescriptionDevice model.*Querying device/)
+    expect(panel().textContent).not.toContain('Add Measurement')
+    expect(container.querySelectorAll('[role=combobox]')).toHaveLength(1)
     expect(request).toHaveBeenCalledTimes(3)
     const [url, init] = request.mock.calls[2]
     expect(url).toBe('/api/devices/ups/query-oid')

@@ -233,4 +233,9 @@ it('stores imported metadata alongside manual rows and checks names across both'
     name: 'ValidationError',
     data: { errors: [{ path: 'measurements' }] },
   })
+
+  const edited = { ...imported, metricName: 'port_state_backup' }
+  await payload.update({ ...access, id, data: { measurements: [...measurements!, edited] } })
+  const reopened = await payload.findByID({ ...access, id })
+  expect(reopened.measurements).toMatchObject([...measurements!, edited])
 })

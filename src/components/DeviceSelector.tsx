@@ -4,13 +4,13 @@ import { FieldLabel, ReactSelect, useDebounce } from '@payloadcms/ui'
 import type { PaginatedDocs } from 'payload'
 import { useEffect, useId, useState } from 'react'
 
-import type { Device } from '../payload-types'
+import type { Device, Mib } from '../payload-types'
 
-export type DeviceOption = { value: Device['id']; label: string }
+export type BrowserOption = { value: string; label: string }
 
 type Props = {
-  value?: DeviceOption
-  onChange: (device?: DeviceOption) => void
+  value?: BrowserOption
+  onChange: (option?: BrowserOption) => void
 }
 
 export function deviceOptionsURL(search: string, page: number) {
@@ -30,7 +30,30 @@ export function deviceOptionsURL(search: string, page: number) {
   return `/api/devices?${params}`
 }
 
-export function DeviceSelector({ value, onChange }: Props) {
+export function mibOptionsURL(search: string, page: number) {
+  const params = new URLSearchParams({
+    depth: '0',
+    limit: '10',
+    page: String(page),
+    sort: 'filename,id',
+    'select[filename]': 'true',
+  })
+  if (search) params.set('where[filename][contains]', search)
+  return `/api/mibs?${params}`
+}
+
+export function DeviceSelector(props: Props) {
+  return <BrowserSelector {...props} kind="device" />
+}
+
+export function MIBSelector(props: Props) {
+  return <BrowserSelector {...props} kind="MIB file" />
+}
+
+type OptionDocument = Pick<Device, 'id' | 'name' | 'host'> | Pick<Mib, 'id' | 'filename'>
+
+function BrowserSelector({ value, onChange, kind }: Props & { kind: 'device' | 'MIB file' }) {
+  const optionsURL = kind === 'device' ? deviceOptionsURL : mibOptionsURL
   const id = useId()
   const [search, setSearch] = useState('')
   const debounced = useDebounce(search, 300)
@@ -38,7 +61,7 @@ export function DeviceSelector({ value, onChange }: Props) {
   const [page, setPage] = useState(0) // Page zero means the menu is closed.
   const [result, setResult] = useState<{
     page: number
-    options: DeviceOption[]
+    options: BrowserOption[]
     nextPage?: number | null
     error?: boolean
   }>()
@@ -57,17 +80,16 @@ export function DeviceSelector({ value, onChange }: Props) {
 
     async function load() {
       try {
-        const response = await fetch(deviceOptionsURL(search, page), { signal })
+        const response = await fetch(optionsURL(search, page), { signal })
         if (!response.ok) throw new Error()
-        const data: PaginatedDocs<Pick<Device, 'id' | 'name' | 'host'>> = await response.json()
+        const data: PaginatedDocs<OptionDocument> = await response.json()
         if (signal.aborted) return
-        const devices = data.docs.map(({ id, name, host }) => ({
-          value: id,
-          label: `${name} (${host})`,
-        }))
         setResult((previous) => {
           const unique = new Map(previous?.options.map((option) => [option.value, option]))
-          for (const device of devices) unique.set(device.value, device)
+          for (const doc of data.docs) {
+            const label = 'host' in doc ? `${doc.name} (${doc.host})` : doc.filename
+            if (label) unique.set(doc.id, { value: doc.id, label })
+          }
           return { page, options: [...unique.values()], nextPage: data.nextPage }
         })
       } catch {
@@ -77,7 +99,7 @@ export function DeviceSelector({ value, onChange }: Props) {
 
     void load()
     return () => controller.abort()
-  }, [page, search, waiting])
+  }, [optionsURL, page, search, waiting])
 
   return (
     <div
@@ -93,16 +115,16 @@ export function DeviceSelector({ value, onChange }: Props) {
         }
       }}
     >
-      <FieldLabel htmlFor={id} label="Device" />
+      <FieldLabel htmlFor={id} label={kind === 'device' ? 'Device' : kind} />
       <ReactSelect
         inputId={id}
-        placeholder="Select a device"
+        placeholder={`Select a ${kind}`}
         value={value}
         options={options}
         isLoading={loading}
         noOptionsMessage={() => {
-          if (loading) return 'Loading devices…'
-          return result?.error ? 'Unable to load devices.' : 'No matching devices.'
+          if (loading) return `Loading ${kind}s…`
+          return result?.error ? `Unable to load ${kind}s.` : `No matching ${kind}s.`
         }}
         filterOption={() => true}
         onMenuOpen={() => setPage(1)}
@@ -121,7 +143,7 @@ export function DeviceSelector({ value, onChange }: Props) {
         onMenuScrollToBottom={loadMore}
         onChange={(option) => {
           if (Array.isArray(option)) return
-          onChange(options.find((device) => device.value === option?.value))
+          onChange(options.find((item) => item.value === option?.value))
         }}
         styles={{
           menuList: (base) => ({

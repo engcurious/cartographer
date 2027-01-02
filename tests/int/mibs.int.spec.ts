@@ -7,7 +7,7 @@ import snmp from 'net-snmp'
 import { getPayload, handleEndpoints, type Payload, ValidationError } from 'payload'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
-import { deviceOptionsURL } from '@/components/DeviceSelector'
+import { deviceOptionsURL, mibOptionsURL } from '@/components/DeviceSelector'
 import * as reader from '@/mib/reader'
 
 const key = 'mibs-test'
@@ -147,6 +147,17 @@ it('lists only eligible devices for the administrator without loading credential
 })
 
 describe('MIB Library', () => {
+  it('searches filenames server-side and returns only IDs and filenames without parsing', async () => {
+    const { id, filename } = await upload('router.mib')
+    using parse = vi.spyOn(reader, 'readMIB')
+    const query = async (term: string) =>
+      (await download(mibOptionsURL(term, 1), admin.token)).json()
+    expect(await query('OUTER')).toMatchObject({ limit: 10, totalDocs: 1 })
+    expect((await query('router')).docs).toEqual([{ id, filename }])
+    expect((await query('switch')).docs).toEqual([])
+    expect(parse).not.toHaveBeenCalled()
+  })
+
   it('browses the stored file on demand without changing the document or bytes', async () => {
     const doc = await upload('renamed.my')
     using parse = vi.spyOn(reader, 'readMIB')

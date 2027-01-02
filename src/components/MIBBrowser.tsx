@@ -13,11 +13,12 @@ import {
 } from '@payloadcms/ui'
 import { useEffect, useRef, useState } from 'react'
 
+import { measurementFromDefinition } from '../mib/measurement'
 import type { MIBDefinition, MIBModule } from '../mib/types'
 import type { Mib } from '../payload-types'
 import { queryOperation } from '../snmp/oids'
 import type { QueryResult } from '../snmp/query'
-import { DeviceSelector, type DeviceOption } from './DeviceSelector'
+import { DeviceSelector, MIBSelector, type BrowserOption } from './DeviceSelector'
 import { OIDDetails } from './OIDDetails'
 import { OIDResults } from './OIDResults'
 import { OIDTree } from './OIDTree'
@@ -123,9 +124,16 @@ function sizeBrowserDialog(element: HTMLDivElement | null) {
   if (dialog) dialog.style.width = 'max(var(--dialog-width), 90vw)'
 }
 
-export function MIBBrowser({ id, filename, slug }: FileInfo & { slug: string }) {
+type BrowserProps = {
+  slug: string
+  onAdd?: (measurement: NonNullable<ReturnType<typeof measurementFromDefinition>>) => void
+} & Partial<FileInfo>
+
+export function MIBBrowser({ id: libraryID, filename, slug, onAdd }: BrowserProps) {
+  const [file, setFile] = useState<BrowserOption>()
+  const id = file?.value ?? libraryID
   const [result, setResult] = useState<Result>()
-  const [device, setDevice] = useState<DeviceOption>()
+  const [device, setDevice] = useState<BrowserOption>()
   const [selected, setSelected] = useState<MIBDefinition>()
   const [query, setQuery] = useState<QueryResult | 'loading'>()
   const pending = useRef<AbortController | null>(null)
@@ -171,6 +179,7 @@ export function MIBBrowser({ id, filename, slug }: FileInfo & { slug: string }) 
   }
 
   useEffect(() => {
+    if (!id) return
     const controller = new AbortController()
     const { signal } = controller
     // Defer until after React's development-only mount/cleanup cycle.
@@ -196,6 +205,7 @@ export function MIBBrowser({ id, filename, slug }: FileInfo & { slug: string }) 
 
   const loaded = result && 'module' in result ? result : undefined
   const count = loaded?.module.definitions.length
+  const measurement = onAdd && selected && measurementFromDefinition(selected)
 
   return (
     <DialogModal slug={slug} size="large">
@@ -213,16 +223,28 @@ export function MIBBrowser({ id, filename, slug }: FileInfo & { slug: string }) 
             display: 'flex',
             flexWrap: 'wrap',
             alignItems: 'center',
+            justifyContent: 'space-between',
             gap: 'var(--spacer-2)',
           }}
         >
-          <div role="status" style={{ flex: '1 1 18rem', overflowWrap: 'anywhere' }}>
-            {loaded && <strong>{loaded.module.name}</strong>}
-            <p>{loaded?.filename ?? filename}</p>
-            {!result && <Spinner loadingText="Loading MIB…" />}
-            {result && 'error' in result && <Banner type="danger">{result.error}</Banner>}
-          </div>
-          {loaded && (
+          {onAdd ? (
+            <MIBSelector
+              value={file}
+              onChange={(next) => {
+                if (next?.value === id) return
+                clearQuery()
+                setSelected(undefined)
+                setResult(undefined)
+                setFile(next)
+              }}
+            />
+          ) : (
+            <div role="status" style={{ flex: '1 1 18rem', overflowWrap: 'anywhere' }}>
+              {loaded && <strong>{loaded.module.name}</strong>}
+              <p>{loaded?.filename ?? filename}</p>
+            </div>
+          )}
+          {(loaded || onAdd) && (
             <DeviceSelector
               value={device}
               onChange={(next) => {
@@ -232,6 +254,24 @@ export function MIBBrowser({ id, filename, slug }: FileInfo & { slug: string }) 
             />
           )}
         </div>
+        {!loaded && (
+          <div
+            role="status"
+            style={
+              onAdd
+                ? { minHeight: 'min(18rem, 40dvh)', display: 'grid', placeItems: 'center' }
+                : undefined
+            }
+          >
+            {!id && (
+              <p style={{ color: 'var(--color-text-secondary)' }}>
+                Select a MIB file to browse its objects.
+              </p>
+            )}
+            {id && !result && <Spinner loadingText="Loading MIB…" />}
+            {result && 'error' in result && <Banner type="danger">{result.error}</Banner>}
+          </div>
+        )}
         {loaded && (
           <div
             style={{
@@ -257,6 +297,13 @@ export function MIBBrowser({ id, filename, slug }: FileInfo & { slug: string }) 
               tabIndex={0}
             >
               <OIDDetails definition={selected} />
+              {onAdd && measurement && (
+                <div style={{ marginBlockStart: 'var(--spacer-2)' }}>
+                  <Button type="button" margin={false} onClick={() => onAdd(measurement)}>
+                    Add Measurement
+                  </Button>
+                </div>
+              )}
               {device && selected && queryOperation(selected) === 'walk' && (
                 <WalkButton
                   disabled={query === 'loading'}
