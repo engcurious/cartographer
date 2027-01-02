@@ -8,6 +8,7 @@ import {
   DialogModal,
   Pill,
   Spinner,
+  Tooltip,
   useModal,
 } from '@payloadcms/ui'
 import { useEffect, useRef, useState } from 'react'
@@ -50,6 +51,37 @@ export function MIBBrowserCell({ rowData }: { rowData: FileInfo }) {
 }
 
 type Result = { filename: string; module: MIBModule } | { error: string }
+
+const walkTooltip =
+  'Retrieve all available instances of this table column from the selected device, up to the configured limits.'
+
+function WalkButton({ disabled, onClick }: { disabled: boolean; onClick: () => void }) {
+  const [showTooltip, setShowTooltip] = useState(false)
+
+  return (
+    <Button
+      type="button"
+      buttonStyle="secondary"
+      margin={false}
+      disabled={disabled}
+      extraButtonProps={{
+        'aria-description': walkTooltip,
+        style: { marginBlockStart: 'var(--spacer-2)' },
+        onFocus: () => setShowTooltip(true),
+        onBlur: () => setShowTooltip(false),
+        onPointerEnter: () => setShowTooltip(true),
+        onPointerLeave: () => setShowTooltip(false),
+      }}
+      onClick={() => {
+        setShowTooltip(false)
+        onClick()
+      }}
+    >
+      SNMP Walk
+      <Tooltip show={showTooltip}>{walkTooltip}</Tooltip>
+    </Button>
+  )
+}
 
 function QueryFeedback({ result }: { result: QueryResult }) {
   if (!result.success) {
@@ -224,16 +256,12 @@ export function MIBBrowser({ id, filename, slug }: FileInfo & { slug: string }) 
               style={panelStyle}
               tabIndex={0}
             >
+              <OIDDetails definition={selected} />
               {device && selected && queryOperation(selected) === 'walk' && (
-                <Button
-                  type="button"
-                  buttonStyle="secondary"
-                  margin={false}
+                <WalkButton
                   disabled={query === 'loading'}
                   onClick={() => void run(selected, 'walk')}
-                >
-                  Walk
-                </Button>
+                />
               )}
               {query && (
                 <div role="status" style={{ marginBlockStart: 'var(--spacer-2)' }}>
@@ -247,7 +275,6 @@ export function MIBBrowser({ id, filename, slug }: FileInfo & { slug: string }) 
               {selected && query && query !== 'loading' && (
                 <OIDResults definition={selected} result={query} />
               )}
-              <OIDDetails definition={selected} />
             </section>
           </div>
         )}

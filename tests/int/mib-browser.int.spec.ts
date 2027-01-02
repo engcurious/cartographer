@@ -290,13 +290,25 @@ it('pages device choices, debounces searches and ignores late or failed requests
   expect(request.mock.calls.at(-1)?.[1]?.signal?.aborted).toBe(true)
 })
 
-it('queries only on a scalar click or Walk and ignores superseded responses', async () => {
+it('shows automatic GET and manual SNMP Walk below the metadata and ignores superseded responses', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('CSS', { escape: String })
   const request = vi.fn<typeof fetch>()
   vi.stubGlobal('fetch', request)
-  const scalar = { name: 'model', oid: '1.3.1', kind: 'scalar', access: 'read-only' }
-  const column = { name: 'outlet', oid: '1.3.2', kind: 'column', access: 'read-write' }
+  const scalar = {
+    name: 'model',
+    oid: '1.3.1',
+    kind: 'scalar',
+    access: 'read-only',
+    description: 'Device model',
+  }
+  const column = {
+    name: 'outlet',
+    oid: '1.3.2',
+    kind: 'column',
+    access: 'read-write',
+    description: 'Outlet state',
+  }
   const mib = { name: 'EXAMPLE', definitions: [scalar, column] }
   request.mockResolvedValueOnce(Response.json({ filename: 'demo.mib', module: mib }))
   const devices = { docs: [{ id: 'ups', name: 'UPS', host: 'ups.example' }] }
@@ -304,6 +316,7 @@ it('queries only on a scalar click or Walk and ignores superseded responses', as
   const container = document.createElement('div')
   document.body.append(container)
   const root = createRoot(container)
+  const panel = () => container.querySelector('[aria-label="Object details"]')!
   const click = (name: string) =>
     act(async () => {
       Array.from(container.querySelectorAll('button'))
@@ -338,7 +351,7 @@ it('queries only on a scalar click or Walk and ignores superseded responses', as
     )
     await click('model')
     await click('model')
-    expect(container.textContent).toContain('Querying device')
+    expect(panel().textContent).toMatch(/DescriptionDevice model.*Querying device/)
     expect(request).toHaveBeenCalledTimes(3)
     const [url, init] = request.mock.calls[2]
     expect(url).toBe('/api/devices/ups/query-oid')
@@ -361,7 +374,7 @@ it('queries only on a scalar click or Walk and ignores superseded responses', as
         truncated: true,
       }),
     )
-    await click('Walk')
+    await click('SNMP Walk')
     expect(JSON.parse(String(request.mock.calls[3][1]?.body))).toEqual({
       mibId: 'mib',
       objectName: 'outlet',
@@ -369,7 +382,9 @@ it('queries only on a scalar click or Walk and ignores superseded responses', as
       operation: 'walk',
     })
     await act(async () => finish(Response.json({ success: false, error: 'timeout' })))
-    expect(container.textContent).toContain('WALK returned 0 instances')
+    expect(panel().textContent).toMatch(
+      /DescriptionOutlet state.*SNMP Walk.*WALK returned 0 instances/,
+    )
     expect(container.querySelector('table')).toBeNull()
     expect(container.textContent).toContain('Results truncated')
     expect(container.textContent).not.toContain('timed out')
@@ -394,7 +409,7 @@ it('queries only on a scalar click or Walk and ignores superseded responses', as
       ),
     )
     await click('model')
-    expect(container.textContent).toContain('unavailable')
+    expect(panel().textContent).toMatch(/DescriptionDevice model.*unavailable/)
     expect(container.textContent).toContain('Unavailable')
     expect(container.textContent).toContain(scalar.oid + '.0')
     expect(container.textContent).not.toContain('Results truncated')
@@ -408,12 +423,27 @@ it('queries only on a scalar click or Walk and ignores superseded responses', as
       }),
     )
     await click('model')
-    const panel = container.querySelector('[aria-label="Object details"]')!
-    expect(panel.textContent).toMatch(/GET succeeded.*UPS 1000.*model\.0.*1\.3\.1\.0.*Name/)
+    expect(panel().textContent).toMatch(
+      /DescriptionDevice model.*GET succeeded.*UPS 1000.*model\.0.*1\.3\.1\.0/,
+    )
     expect(request).toHaveBeenCalledTimes(6)
     await click('outlet')
     expect(container.textContent).not.toContain('UPS 1000')
     expect(request).toHaveBeenCalledTimes(6)
+    request.mockResolvedValueOnce(
+      Response.json({
+        success: true,
+        operation: 'walk',
+        results: [{ oid: column.oid + '.1', type: 'Integer', value: 42 }],
+        elapsedMs: 4,
+        truncated: false,
+      }),
+    )
+    await click('SNMP Walk')
+    expect(panel().textContent).toMatch(
+      /DescriptionOutlet state.*SNMP Walk.*WALK returned 1 instance.*outlet\.1.*42/,
+    )
+    expect(panel().querySelector('table')).not.toBeNull()
     request.mockReturnValueOnce(new Promise(() => {}))
     await click('model')
     await act(async () => container.querySelector<HTMLButtonElement>('dialog button')!.click())
