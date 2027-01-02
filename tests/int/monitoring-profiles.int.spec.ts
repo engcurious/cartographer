@@ -71,6 +71,61 @@ it('lets an administrator create a profile with just a name, edit it and delete 
   await expect(payload.findByID(document)).rejects.toMatchObject({ status: 404 })
 })
 
+const assignedMessage =
+  'This monitoring profile is assigned to one or more devices. Remove all device assignments before deleting it.'
+
+it('protects a profile until the last device assignment is removed', async () => {
+  const profiles = { ...options, user: admin }
+  const { id } = await payload.create({
+    ...profiles,
+    data: { name: 'Shared uptime', measurements: [uptime] },
+  })
+  const profile = { ...profiles, id }
+  const devices = { ...profiles, collection: 'devices' } as const
+  const enabled = await payload.create({
+    ...devices,
+    data: { name: 'Router', host: '192.0.2.6', monitoringEnabled: true, monitoringProfiles: [id] },
+  })
+  const conflict = { status: 409, message: assignedMessage }
+  await expect(payload.delete(profile)).rejects.toMatchObject(conflict)
+
+  const disabled = await payload.create({
+    ...devices,
+    data: { name: 'Switch', host: '192.0.2.7', monitoringEnabled: false, monitoringProfiles: [id] },
+  })
+  const before = await payload.findByID(profile)
+  await expect(payload.delete(profile)).rejects.toMatchObject(conflict)
+  expect(await payload.findByID(profile)).toEqual(before)
+  for (const device of [enabled, disabled]) {
+    expect(await payload.findByID({ ...devices, id: device.id })).toEqual(device)
+  }
+
+  await payload.update({ ...devices, id: enabled.id, data: { monitoringProfiles: [] } })
+  await expect(payload.delete(profile)).rejects.toMatchObject(conflict)
+  await payload.update({ ...devices, id: disabled.id, data: { monitoringProfiles: [] } })
+  await payload.delete(profile)
+  await expect(payload.findByID(profile)).rejects.toMatchObject({ status: 404 })
+})
+
+it('deletes only unassigned profiles in a bulk request', async () => {
+  const profiles = { ...options, user: admin }
+  const assigned = await payload.create({ ...profiles, data: { name: 'In use' } })
+  const unused = await payload.create({ ...profiles, data: { name: 'Unused' } })
+  const device = await payload.create({
+    ...profiles,
+    collection: 'devices',
+    data: { name: 'PDU', host: '192.0.2.8', monitoringProfiles: [assigned.id] },
+  })
+  const result = await payload.delete({
+    ...profiles,
+    where: { id: { in: [assigned.id, unused.id] } },
+  })
+  expect(result.errors).toMatchObject([{ id: assigned.id, message: assignedMessage }])
+  expect(result.docs).toMatchObject([{ id: unused.id }])
+  const saved = await payload.findByID({ ...profiles, id: assigned.id })
+  expect(saved.assignedDevices?.docs).toEqual([device.id])
+})
+
 it('rejects empty, whitespace-only and duplicate names on create and update', async () => {
   const access = { ...options, user: admin }
   await payload.create({ ...access, data: { name: 'Routers' } })

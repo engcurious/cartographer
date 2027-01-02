@@ -1,4 +1,4 @@
-import type { CollectionConfig, TextField } from 'payload'
+import { APIError, type CollectionConfig, type TextField } from 'payload'
 import { text } from 'payload/shared'
 
 import { isAdminUser } from '../access/isAdminUser'
@@ -44,6 +44,28 @@ export const MonitoringProfiles: CollectionConfig = {
   },
   versions: false,
   endpoints: [appendMeasurement, testProfileEndpoint],
+  hooks: {
+    beforeDelete: [
+      async ({ id, req }) => {
+        const { docs } = await req.payload.find({
+          collection: 'devices',
+          overrideAccess: true,
+          req,
+          where: { monitoringProfiles: { equals: id } },
+          limit: 1,
+          pagination: false,
+          depth: 0,
+          select: {}, // Only the device ID is needed.
+        })
+        if (docs.length) {
+          throw new APIError(
+            'This monitoring profile is assigned to one or more devices. Remove all device assignments before deleting it.',
+            409,
+          )
+        }
+      },
+    ],
+  },
   fields: [
     { ...nameField, unique: true },
     { name: 'description', type: 'textarea' },
