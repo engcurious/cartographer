@@ -2,6 +2,7 @@ import type { CollectionConfig, TextField } from 'payload'
 import { text } from 'payload/shared'
 
 import { isAdminUser } from '../access/isAdminUser'
+import { metricNamePattern } from '../mib/measurement'
 import { validNumericOid } from '../snmp/oids'
 
 const nameField: TextField = {
@@ -64,7 +65,7 @@ export const MonitoringProfiles: CollectionConfig = {
               hasMany: false,
               required: true,
               validate: (value, options) =>
-                typeof value === 'string' && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(value)
+                typeof value === 'string' && metricNamePattern.test(value)
                   ? text(value, options)
                   : 'Start with a letter or underscore and use only ASCII letters, digits and underscores.',
             },
@@ -102,6 +103,7 @@ export const MonitoringProfiles: CollectionConfig = {
         },
         { name: 'description', type: 'textarea' },
         { name: 'enabled', type: 'checkbox', defaultValue: true },
+        { name: 'mibMetadata', type: 'json', admin: { hidden: true } },
       ],
     },
     { name: 'notes', type: 'textarea' },

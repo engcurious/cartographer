@@ -529,6 +529,15 @@ export interface MonitoringProfile {
         operation: 'get' | 'walk';
         description?: string | null;
         enabled?: boolean | null;
+        mibMetadata?:
+          | {
+              [k: string]: unknown;
+            }
+          | unknown[]
+          | string
+          | number
+          | boolean
+          | null;
         id?: string | null;
       }[]
     | null;
@@ -867,6 +876,7 @@ export interface MonitoringProfilesSelect<T extends boolean = true> {
         operation?: T;
         description?: T;
         enabled?: T;
+        mibMetadata?: T;
         id?: T;
       };
   notes?: T;

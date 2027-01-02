@@ -4,6 +4,7 @@ import { getPayload, handleEndpoints, type Payload } from 'payload'
 import { mergeListSearchAndWhere } from 'payload/shared'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 
+import { measurementFromDefinition } from '@/mib/measurement'
 import type { User } from '@/payload-types'
 
 const collection = 'monitoring-profiles'
@@ -205,4 +206,31 @@ it('defaults to enabled GET over REST and rejects incomplete rows', async () => 
       ),
     ),
   )
+})
+
+it('stores imported metadata alongside manual rows and checks names across both', async () => {
+  const imported = measurementFromDefinition({
+    module: 'EXAMPLE-MIB',
+    name: 'portState',
+    kind: 'column',
+    access: 'read-only',
+    oid: '1.3.6.1.4.1.42.1.1.3',
+    enumeration: { '0': 'idle', '1': 'active' },
+  })!
+  const access = { ...options, user: admin }
+  const { id } = await payload.create({
+    ...access,
+    data: { name: 'Mixed profile', measurements: [imported, uptime] },
+  })
+  const { measurements } = await payload.findByID({ ...access, id })
+  expect(measurements).toMatchObject([imported, uptime])
+  expect(measurements![0].mibMetadata).toStrictEqual(imported.mibMetadata)
+  expect(measurements![1].mibMetadata ?? null).toBeNull()
+  const duplicate = { ...uptime, metricName: imported.metricName }
+  await expect(
+    payload.update({ ...access, id, data: { measurements: [imported, duplicate] } }),
+  ).rejects.toMatchObject({
+    name: 'ValidationError',
+    data: { errors: [{ path: 'measurements' }] },
+  })
 })
