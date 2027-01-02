@@ -28,6 +28,9 @@ export const MonitoringProfiles: CollectionConfig = {
   labels: { singular: 'Monitoring Profile', plural: 'Monitoring Profiles' },
   admin: {
     group: 'Configuration',
+    components: {
+      edit: { beforeDocumentControls: ['/components/TestProfileButton#TestProfileButton'] },
+    },
     hidden: ({ user }) => user?.role !== 'admin',
     useAsTitle: 'name',
     defaultColumns: ['name', 'description', 'createdBy', 'updatedAt'],

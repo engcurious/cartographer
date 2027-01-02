@@ -130,7 +130,7 @@ function DetailCard({ title, children }: { title: string; children: ReactNode })
 }
 
 // DialogModal has no style prop. Keep its large preset and native max-width on narrow screens.
-function sizeBrowserDialog(element: HTMLDivElement | null) {
+export function sizeBrowserDialog(element: HTMLDivElement | null) {
   const dialog = element?.closest<HTMLElement>('.dialog')
   if (dialog) dialog.style.width = 'max(var(--dialog-width), 90vw)'
 }

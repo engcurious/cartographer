@@ -5,11 +5,16 @@ import type { QueryResult } from '../snmp/query'
 
 type Reading = Extract<QueryResult, { success: true }>['results'][number]
 
+export function readingText(value: unknown, encoding?: 'base64') {
+  if (encoding === 'base64') return `Binary (Base64) · ${value}`
+  return value === '' ? '""' : String(value)
+}
+
 function formatValue(reading: Reading, definition: MIBDefinition) {
   const { error, value } = reading
   if (error || value === null) return 'Unavailable'
-  if ('encoding' in reading && reading.encoding === 'base64') return `Binary (Base64) · ${value}`
-  if (value === '') return '""'
+  if ('encoding' in reading) return readingText(value, reading.encoding)
+  if (value === '') return readingText(value)
 
   const label = typeof value === 'number' && definition.enumeration?.[value]?.trim()
   const text = label ? `${label} (${value})` : String(value)

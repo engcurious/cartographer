@@ -13,6 +13,7 @@ import { PasswordField as PasswordField_3817bf644402e67bfe6577f60ef982de } from 
 import { MIBBrowserCell as MIBBrowserCell_0684b1701c1dde0929b3d86ac73d5ed2 } from '../../../components/MIBBrowser'
 import { AddFromMIB as AddFromMIB_1268dc019b30190d8065eabd1d020922 } from '../../../components/AddFromMIB'
 import { MeasurementRowLabel as MeasurementRowLabel_fd72cfebb04aeb4818aed60603f776d0 } from '../../../components/MeasurementRowLabel'
+import { TestProfileButton as TestProfileButton_01b5bc8071b445b54c0d0c726da35231 } from '../../../components/TestProfileButton'
 import { LLMInstructionsDescription as LLMInstructionsDescription_3817bf644402e67bfe6577f60ef982de } from '@payloadcms/ui'
 import { RscEntryLexicalCell as RscEntryLexicalCell_44fe37237e0ebf4470c9990d8cb7b07e } from '@payloadcms/richtext-lexical/rsc'
 import { RscEntryLexicalField as RscEntryLexicalField_44fe37237e0ebf4470c9990d8cb7b07e } from '@payloadcms/richtext-lexical/rsc'
@@ -54,6 +55,7 @@ export const importMap = {
   "/components/MIBBrowser#MIBBrowserCell": MIBBrowserCell_0684b1701c1dde0929b3d86ac73d5ed2,
   "/components/AddFromMIB#AddFromMIB": AddFromMIB_1268dc019b30190d8065eabd1d020922,
   "/components/MeasurementRowLabel#MeasurementRowLabel": MeasurementRowLabel_fd72cfebb04aeb4818aed60603f776d0,
+  "/components/TestProfileButton#TestProfileButton": TestProfileButton_01b5bc8071b445b54c0d0c726da35231,
   "@payloadcms/ui#LLMInstructionsDescription": LLMInstructionsDescription_3817bf644402e67bfe6577f60ef982de,
   "@payloadcms/richtext-lexical/rsc#RscEntryLexicalCell": RscEntryLexicalCell_44fe37237e0ebf4470c9990d8cb7b07e,
   "@payloadcms/richtext-lexical/rsc#RscEntryLexicalField": RscEntryLexicalField_44fe37237e0ebf4470c9990d8cb7b07e,
