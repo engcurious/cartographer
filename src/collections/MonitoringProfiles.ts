@@ -3,7 +3,7 @@ import { text } from 'payload/shared'
 
 import { isAdminUser } from '../access/isAdminUser'
 import { appendMeasurement } from '../mib/appendMeasurement'
-import { metricNamePattern, operationOptions } from '../mib/measurement'
+import { metricNamePattern, metricTypeOptions, operationOptions } from '../mib/measurement'
 import { validNumericOid } from '../snmp/oids'
 
 const nameField: TextField = {
@@ -77,29 +77,36 @@ export const MonitoringProfiles: CollectionConfig = {
           ],
         },
         {
+          name: 'oid',
+          label: 'OID',
+          type: 'text',
+          hasMany: false,
+          required: true,
+          admin: {
+            description:
+              'For GET, include the scalar .0 or the instance index. For WALK, enter the table column OID.',
+          },
+          validate: (value) =>
+            (typeof value === 'string' && validNumericOid(value, 'mib')) ||
+            'Enter a numeric OID such as 1.3.6.1.2.1.1.3.0.',
+        },
+        {
           type: 'row',
           fields: [
-            {
-              name: 'oid',
-              label: 'OID',
-              type: 'text',
-              hasMany: false,
-              required: true,
-              admin: {
-                width: '70%',
-                description:
-                  'For GET, include the scalar .0 or the instance index. For WALK, enter the table column OID.',
-              },
-              validate: (value) =>
-                (typeof value === 'string' && validNumericOid(value, 'mib')) ||
-                'Enter a numeric OID such as 1.3.6.1.2.1.1.3.0.',
-            },
             {
               name: 'operation',
               type: 'select',
               required: true,
               defaultValue: 'get',
               options: operationOptions,
+            },
+            {
+              name: 'metricType',
+              label: 'Metric Type',
+              type: 'select',
+              required: true,
+              defaultValue: 'gauge',
+              options: metricTypeOptions,
             },
           ],
         },

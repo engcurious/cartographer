@@ -24,6 +24,7 @@ const scalar = {
 const column = {
   ...scalar,
   name: 'ifState',
+  syntax: 'Counter32',
   kind: 'column',
   oid: '1.3.2',
   enumeration: { '0': 'idle' },
@@ -128,6 +129,7 @@ it('appends a scalar then a column while preserving existing IDs, metadata and u
       id: expect.any(String),
       metricName: 'sys_up_time',
       operation: 'get',
+      metricType: 'gauge',
       oid: '1.3.1.0',
       mibMetadata: { oid: '1.3.1', module: 'SYSTEM' },
     },
@@ -147,6 +149,7 @@ it('appends a scalar then a column while preserving existing IDs, metadata and u
         name: 'ifState',
         metricName: 'if_state',
         operation: 'walk',
+        metricType: 'counter',
         oid: '1.3.2',
         enabled: true,
         mibMetadata: { enumeration: { '0': 'idle' } },

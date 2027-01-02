@@ -9,9 +9,10 @@ import {
   TextInput,
   toast,
 } from '@payloadcms/ui'
+import type { OptionObject } from 'payload'
 import { useState } from 'react'
 
-import { operationOptions } from '../mib/measurement'
+import { metricTypeOptions, operationOptions } from '../mib/measurement'
 import type { MonitoringProfile } from '../payload-types'
 import { ProfileSelector, type BrowserOption } from './DeviceSelector'
 
@@ -94,6 +95,24 @@ export function AddToProfile({ measurement }: { measurement: Measurement }) {
     )
   }
 
+  const select = (path: 'operation' | 'metricType', label: string, options: OptionObject[]) => (
+    <SelectInput
+      path={path}
+      name={path}
+      label={label}
+      required
+      isClearable={false}
+      value={draft[path]}
+      readOnly={saving}
+      options={options}
+      onChange={(option) => {
+        if (!Array.isArray(option) && options.some(({ value }) => value === option.value)) {
+          setDraft({ ...draft, [path]: option.value })
+        }
+      }}
+    />
+  )
+
   return (
     <form
       ref={reveal}
@@ -109,22 +128,10 @@ export function AddToProfile({ measurement }: { measurement: Measurement }) {
         {input('name', 'Name')}
         {input('metricName', 'Metric Name')}
       </div>
+      {input('oid', 'OID')}
       <div style={pair}>
-        {input('oid', 'OID')}
-        <SelectInput
-          path="operation"
-          name="operation"
-          label="Operation"
-          required
-          isClearable={false}
-          value={draft.operation}
-          readOnly={saving}
-          options={operationOptions}
-          onChange={(option) => {
-            if (!Array.isArray(option) && (option.value === 'get' || option.value === 'walk'))
-              setDraft({ ...draft, operation: option.value })
-          }}
-        />
+        {select('operation', 'Operation', operationOptions)}
+        {select('metricType', 'Metric Type', metricTypeOptions)}
       </div>
       <TextareaInput
         path="description"

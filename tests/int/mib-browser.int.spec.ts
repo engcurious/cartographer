@@ -487,6 +487,7 @@ it('reviews one standalone measurement without a device, cancels and retries a f
     {
       module: 'TEST',
       name: 'portState',
+      syntax: 'Counter64',
       kind: 'column',
       oid: '1.3.2',
       access: 'read-only',
@@ -524,6 +525,15 @@ it('reviews one standalone measurement without a device, cancels and retries a f
     expect(request).toHaveBeenCalledTimes(1)
     await click('portState')
     await click('Add to Profile')
+    expect(container.querySelector('form')?.textContent).toContain('Counter')
+    const type = container.querySelector<HTMLInputElement>('form [aria-label="Metric Type"]')!
+    await act(async () => {
+      type.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+    })
+    const override = Array.from(container.querySelectorAll<HTMLElement>('[role=option]')).find(
+      (item) => item.textContent === 'OctetString',
+    )
+    await act(async () => override!.click())
     const select = container.querySelector<HTMLInputElement>('form [role=combobox]')!
     request.mockResolvedValueOnce(Response.json({ docs: [{ id: 'core', name: 'Core switches' }] }))
     await act(async () => {
@@ -552,7 +562,8 @@ it('reviews one standalone measurement without a device, cancels and retries a f
       enabled: true,
       oid: '1.3.2',
       operation: 'walk',
-      mibMetadata: { name: 'portState', enumeration: { '0': 'off' } },
+      metricType: 'OctetString',
+      mibMetadata: { name: 'portState', syntax: 'Counter64', enumeration: { '0': 'off' } },
     })
     let finish!: (response: Response) => void
     request.mockReturnValueOnce(

@@ -527,6 +527,7 @@ export interface MonitoringProfile {
          */
         oid: string;
         operation: 'get' | 'walk';
+        metricType: 'gauge' | 'counter' | 'DisplayString' | 'OctetString';
         description?: string | null;
         enabled?: boolean | null;
         mibMetadata?:
@@ -874,6 +875,7 @@ export interface MonitoringProfilesSelect<T extends boolean = true> {
         metricName?: T;
         oid?: T;
         operation?: T;
+        metricType?: T;
         description?: T;
         enabled?: T;
         mibMetadata?: T;

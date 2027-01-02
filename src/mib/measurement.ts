@@ -11,6 +11,36 @@ export const operationOptions = [
 
 type Measurement = NonNullable<MonitoringProfile['measurements']>[number]
 
+export const metricTypeOptions = [
+  { label: 'Gauge', value: 'gauge' },
+  { label: 'Counter', value: 'counter' },
+  { label: 'DisplayString', value: 'DisplayString' },
+  { label: 'OctetString', value: 'OctetString' },
+]
+
+const metricTypes = new Map<string, Measurement['metricType']>([
+  ['INTEGER', 'gauge'],
+  ['Integer', 'gauge'],
+  ['Integer32', 'gauge'],
+  ['Gauge', 'gauge'],
+  ['Gauge32', 'gauge'],
+  ['Unsigned32', 'gauge'],
+  ['TimeTicks', 'gauge'],
+  ['Counter', 'counter'],
+  ['Counter32', 'counter'],
+  ['Counter64', 'counter'],
+  ['DisplayString', 'DisplayString'],
+  ['OCTET STRING', 'OctetString'],
+  ['OctetString', 'OctetString'],
+])
+
+export function metricTypeFromDefinition({
+  syntax,
+  baseType,
+}: Pick<MIBDefinition, 'syntax' | 'baseType'>) {
+  return metricTypes.get(syntax ?? '') ?? metricTypes.get(baseType ?? '') ?? 'gauge'
+}
+
 export function measurementFromDefinition(definition: MIBDefinition) {
   const { name, oid, kind, description } = definition
   const operation = queryOperation(definition)
@@ -46,6 +76,7 @@ export function measurementFromDefinition(definition: MIBDefinition) {
     metricName,
     oid: operation === 'get' ? oid + '.0' : oid,
     operation,
+    metricType: metricTypeFromDefinition(definition),
     ...(description && { description }),
     enabled: true,
     mibMetadata,

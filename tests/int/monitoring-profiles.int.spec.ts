@@ -20,12 +20,14 @@ const uptime = {
   metricName: 'system_uptime',
   oid: '1.3.6.1.2.1.1.3.0',
   operation: 'get',
+  metricType: 'gauge',
 } as const
 const traffic = {
   name: 'Input traffic',
   metricName: '_ifInOctets2',
   oid: '1.3.6.1.2.1.2.2.1.10',
   operation: 'walk',
+  metricType: 'counter',
   enabled: false,
 } as const
 
@@ -145,6 +147,28 @@ it('persists GET and WALK rows, edits, additions, order and removals', async () 
   expect((await payload.findByID(document)).measurements).toEqual([])
 })
 
+it('stores all four types in a dedicated column for either operation', async () => {
+  const types = ['gauge', 'counter', 'DisplayString', 'OctetString'] as const
+  const measurements = [uptime, traffic].flatMap((row) =>
+    types.map((metricType) => ({
+      ...row,
+      metricType,
+      metricName: row.metricName + '_' + metricType,
+    })),
+  )
+  const access = { ...options, user: admin }
+  const { id } = await payload.create({ ...access, data: { name: 'Metric types', measurements } })
+  const saved = await payload.findByID({ ...access, id })
+  expect(saved.measurements).toMatchObject(measurements)
+  const { rows } = await payload.db.drizzle.$client.execute({
+    sql: 'SELECT metric_type, mib_metadata FROM monitoring_profiles_measurements WHERE _parent_id = ? ORDER BY _order',
+    args: [id],
+  })
+  expect(rows).toEqual(
+    measurements.map(({ metricType }) => ({ metric_type: metricType, mib_metadata: null })),
+  )
+})
+
 it('allows metric name reuse across profiles but rejects duplicates even on disabled rows', async () => {
   const access = { ...options, user: admin }
   const data = { name: 'Primary', measurements: [uptime] }
@@ -176,6 +200,9 @@ it.each([
   ['oid', '1.3.4294967296'],
   ['operation', ''],
   ['operation', 'set'],
+  ['metricType', ''],
+  ['metricType', 'Counter'],
+  ['metricType', 'string'],
 ])('rejects invalid measurement %s %j', async (field, value) => {
   const measurements = [{ ...uptime, [field]: value }]
   await expect(
@@ -186,7 +213,7 @@ it.each([
   })
 })
 
-it('defaults to enabled GET over REST and rejects incomplete rows', async () => {
+it('defaults to enabled GET and gauge over REST and rejects incomplete rows', async () => {
   const { token } = await payload.login({
     collection: 'users',
     data: { email: admin.email, password },
@@ -242,10 +269,17 @@ it('stores imported metadata alongside manual rows and checks names across both'
     data: { errors: [{ path: 'measurements' }] },
   })
 
-  const edited = { ...imported, metricName: 'port_state_backup' }
+  const edited = {
+    ...imported,
+    metricName: 'port_state_backup',
+    metricType: 'DisplayString' as const,
+  }
   await payload.update({ ...access, id, data: { measurements: [...measurements!, edited] } })
   const reopened = await payload.findByID({ ...access, id })
   expect(reopened.measurements).toMatchObject([...measurements!, edited])
+  const rows = reopened.measurements!.map((row) => ({ ...row, name: row.name + ' updated' }))
+  await payload.update({ ...access, id, data: { measurements: rows } })
+  expect((await payload.findByID({ ...access, id })).measurements).toEqual(rows)
 })
 
 async function login(user: User) {
@@ -285,6 +319,7 @@ it('appends one reviewed row to the latest profile and keeps all other fields an
   const reviewed = {
     ...traffic,
     name: 'Phase voltage',
+    metricType: 'OctetString',
     metricName: 'phase_voltage',
     description: 'Phase A',
     mibMetadata: { kind: 'column', enumeration: { '0': 'off' } },
@@ -301,6 +336,8 @@ it('appends one reviewed row to the latest profile and keeps all other fields an
     measurements: [...concurrent.measurements!, reviewed],
   })
   expect(after.measurements![2].id).not.toBe(saved.measurements![0].id)
+  const invalid = await append(id, { ...reviewed, metricName: 'other', metricType: 'wrong' }, token)
+  expect(invalid.status).toBe(400)
   const duplicate = await append(id, reviewed, token)
   expect(duplicate.status).toBe(400)
   expect((await duplicate.json()).errors[0].data.errors[0].message).toContain('already used')

@@ -2,7 +2,7 @@
 import { resolve } from 'node:path'
 import { expect, it } from 'vitest'
 
-import { measurementFromDefinition } from '@/mib/measurement'
+import { measurementFromDefinition, metricTypeFromDefinition } from '@/mib/measurement'
 import { readMIB } from '@/mib/reader'
 import type { MIBDefinition } from '@/mib/types'
 
@@ -22,6 +22,7 @@ it('appends the scalar instance only to the measurement and omits missing metada
     metricName: 'epdu_status_input_voltage',
     oid: scalar.oid + '.0',
     operation: 'get',
+    metricType: 'gauge',
     description,
     enabled: true,
     mibMetadata: {
@@ -62,6 +63,7 @@ it('keeps a column OID and copies normalized metadata independently of its sourc
     metricName: 'port_state',
     oid: metadata.oid,
     operation: 'walk',
+    metricType: 'gauge',
     enabled: true,
     mibMetadata: metadata,
   })
@@ -77,6 +79,38 @@ it.each([
   ['12V--Input / Phase_3', '_12_v_input_phase_3'],
 ])('converts %s to a portable metric name', (name, expected) => {
   expect(measurementFromDefinition({ ...scalar, name })?.metricName).toBe(expected)
+})
+
+it.each([
+  ['INTEGER', 'gauge'],
+  ['Integer', 'gauge'],
+  ['Integer32', 'gauge'],
+  ['Gauge', 'gauge'],
+  ['Gauge32', 'gauge'],
+  ['Unsigned32', 'gauge'],
+  ['TimeTicks', 'gauge'],
+  ['Counter', 'counter'],
+  ['Counter32', 'counter'],
+  ['Counter64', 'counter'],
+  ['DisplayString', 'DisplayString'],
+  ['OCTET STRING', 'OctetString'],
+  ['OctetString', 'OctetString'],
+])('uses %s as syntax first or as a fallback base type', (syntax, expected) => {
+  const baseType = expected === 'counter' ? 'INTEGER' : 'Counter32'
+  expect(metricTypeFromDefinition({ syntax, baseType })).toBe(expected)
+  expect(metricTypeFromDefinition({ syntax: 'CustomType', baseType: syntax })).toBe(expected)
+})
+
+it('defaults to gauge without inferring types from names or descriptions', () => {
+  const definition = {
+    ...scalar,
+    name: 'ifCounter64',
+    description: 'DisplayString',
+    syntax: 'Other',
+    baseType: 'Unknown',
+  }
+  expect(measurementFromDefinition(definition)?.metricType).toBe('gauge')
+  expect(metricTypeFromDefinition({})).toBe('gauge')
 })
 
 it('skips unsupported, unreadable and invalid definitions', () => {
@@ -108,11 +142,23 @@ it('converts normalized scalar and column definitions from bundled MIBs', async 
   expect(measurementFromDefinition(uptime)).toMatchObject({
     operation: 'get',
     oid: '1.3.6.1.2.1.1.3.0',
+    metricType: 'gauge',
     mibMetadata: { baseType: 'TimeTicks' },
   })
   expect(measurementFromDefinition(octets)).toMatchObject({
     operation: 'walk',
     oid: '1.3.6.1.2.1.31.1.1.1.6',
+    metricType: 'counter',
     mibMetadata: { baseType: 'Counter64' },
+  })
+  const description = system.definitions.find((def) => def.name === 'sysDescr')!
+  const address = interfaces.definitions.find((def) => def.name === 'ifPhysAddress')!
+  expect(measurementFromDefinition(description)).toMatchObject({
+    metricType: 'DisplayString',
+    mibMetadata: { syntax: 'DisplayString', baseType: 'OCTET STRING' },
+  })
+  expect(measurementFromDefinition(address)).toMatchObject({
+    metricType: 'OctetString',
+    mibMetadata: { syntax: 'PhysAddress', baseType: 'OCTET STRING' },
   })
 })
