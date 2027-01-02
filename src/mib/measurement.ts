@@ -1,5 +1,7 @@
 import type { MonitoringProfile } from '../payload-types'
+import type { SnmpResult } from '../snmp/client'
 import { queryOperation } from '../snmp/oids'
+import type { QueryResult } from '../snmp/query'
 import type { MIBDefinition } from './types'
 
 export const metricNamePattern = /^[a-zA-Z_][a-zA-Z0-9_]*$/
@@ -20,6 +22,51 @@ export const metricTypeOptions = [
 
 export function isNumericMetric(metricType: Measurement['metricType']) {
   return metricType === 'gauge' || metricType === 'counter'
+}
+
+type ConversionSettings = Pick<Measurement, 'metricType' | 'multiplier' | 'offset' | 'unit'>
+type Reading = SnmpResult | Extract<QueryResult, { success: true }>['results'][number]
+
+function scaleValue(
+  { metricType, multiplier, offset }: ConversionSettings,
+  { type, value }: Reading,
+) {
+  const scale = multiplier ?? 1
+  const shift = metricType === 'gauge' ? (offset ?? 0) : 0
+  if (!Number.isFinite(scale) || scale === 0 || !Number.isFinite(shift)) return null
+  if (metricType === 'counter' && scale < 0) return null
+
+  if (type === 'Counter64') {
+    if (typeof value !== 'string' || !/^(0|[1-9]\d{0,19})$/.test(value)) return null
+    const counter = BigInt(value)
+    if (counter > 0xffff_ffff_ffff_ffffn) return null
+
+    // Keep large integer results exact and JSON-safe. Never approximate a large input for scaling.
+    if (Number.isSafeInteger(scale) && Number.isSafeInteger(shift)) {
+      const exact = counter * BigInt(scale) + BigInt(shift)
+      return Number.isSafeInteger(Number(exact)) ? Number(exact) : exact.toString()
+    }
+    value = Number(counter)
+    if (!Number.isSafeInteger(value)) return null
+  }
+
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null
+  const result = value * scale + shift
+  if (type === 'Counter64' && Math.abs(result) > Number.MAX_SAFE_INTEGER) return null
+  return Number.isFinite(result) ? result : null
+}
+
+/** Convert a GET or one WALK instance. A null convertedValue leaves the original reading available. */
+export function convertMeasurementValue(settings: ConversionSettings, reading: Reading) {
+  const { value: rawValue, ...details } = reading
+  const numeric = isNumericMetric(settings.metricType)
+  const unit = numeric ? (settings.unit ?? null) : null
+  let convertedValue: SnmpResult['value'] = null
+  if (!reading.error && rawValue != null) {
+    if (!numeric) convertedValue = rawValue
+    else if (!('encoding' in reading)) convertedValue = scaleValue(settings, reading)
+  }
+  return { ...details, rawValue, convertedValue, unit }
 }
 
 const metricTypes = new Map<string, Measurement['metricType']>([
