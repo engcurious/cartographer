@@ -13,6 +13,7 @@ import { Tags } from './collections/Tags'
 import { Devices } from './collections/Devices'
 import { SNMPCredentials } from './collections/SNMPCredentials'
 import { MIBs } from './collections/MIBs'
+import { MonitoringProfiles } from './collections/MonitoringProfiles'
 
 const filename = fileURLToPath(import.meta.url)
 const dirname = path.dirname(filename)
@@ -24,7 +25,7 @@ export default buildConfig({
       baseDir: path.resolve(dirname),
     },
   },
-  collections: [Users, Media, Folders, Tags, Devices, SNMPCredentials, MIBs],
+  collections: [Users, Media, Folders, Tags, Devices, SNMPCredentials, MIBs, MonitoringProfiles],
   editor: lexicalEditor(),
   secret: process.env.PAYLOAD_SECRET || '',
   typescript: {

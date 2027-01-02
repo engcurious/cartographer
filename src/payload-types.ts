@@ -163,6 +163,7 @@ export interface Config {
     devices: Device;
     'snmp-credentials': SnmpCredential;
     mibs: Mib;
+    'monitoring-profiles': MonitoringProfile;
     'payload-kv': PayloadKv;
     'payload-locked-documents': PayloadLockedDocument;
     'payload-preferences': PayloadPreference;
@@ -185,6 +186,7 @@ export interface Config {
     devices: DevicesSelect<false> | DevicesSelect<true>;
     'snmp-credentials': SnmpCredentialsSelect<false> | SnmpCredentialsSelect<true>;
     mibs: MibsSelect<false> | MibsSelect<true>;
+    'monitoring-profiles': MonitoringProfilesSelect<false> | MonitoringProfilesSelect<true>;
     'payload-kv': PayloadKvSelect<false> | PayloadKvSelect<true>;
     'payload-locked-documents': PayloadLockedDocumentsSelect<false> | PayloadLockedDocumentsSelect<true>;
     'payload-preferences': PayloadPreferencesSelect<false> | PayloadPreferencesSelect<true>;
@@ -510,6 +512,26 @@ export interface Mib {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "monitoring-profiles".
+ */
+export interface MonitoringProfile {
+  id: string;
+  name: string;
+  description?: string | null;
+  notes?: string | null;
+  createdBy?: {
+    relationTo: 'users';
+    value: string | User;
+  } | null;
+  updatedBy?: {
+    relationTo: 'users';
+    value: string | User;
+  } | null;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "payload-kv".
  */
 export interface PayloadKv {
@@ -559,6 +581,10 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'mibs';
         value: string | Mib;
+      } | null)
+    | ({
+        relationTo: 'monitoring-profiles';
+        value: string | MonitoringProfile;
       } | null);
   globalSlug?: string | null;
   user: {
@@ -813,6 +839,19 @@ export interface MibsSelect<T extends boolean = true> {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "monitoring-profiles_select".
+ */
+export interface MonitoringProfilesSelect<T extends boolean = true> {
+  name?: T;
+  description?: T;
+  notes?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "payload-kv_select".
  */
 export interface PayloadKvSelect<T extends boolean = true> {
@@ -894,7 +933,8 @@ export interface CollectionsWidget {
 export interface CollectionQueryWidget {
   data?: {
     title?: string | null;
-    relatedCollection: 'users' | 'media' | 'folders' | 'tags' | 'devices' | 'snmp-credentials' | 'mibs';
+    relatedCollection:
+      'users' | 'media' | 'folders' | 'tags' | 'devices' | 'snmp-credentials' | 'mibs' | 'monitoring-profiles';
     where?:
       | {
           [k: string]: unknown;
@@ -916,7 +956,9 @@ export interface CollectionQueryWidget {
  */
 export interface ActivityWidget {
   data?: {
-    excludedCollections?: ('users' | 'media' | 'folders' | 'tags' | 'devices' | 'snmp-credentials' | 'mibs')[] | null;
+    excludedCollections?:
+      | ('users' | 'media' | 'folders' | 'tags' | 'devices' | 'snmp-credentials' | 'mibs' | 'monitoring-profiles')[]
+      | null;
   };
   width: 'small' | 'medium' | 'large' | 'x-large' | 'full';
 }
